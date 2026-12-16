@@ -1,0 +1,122 @@
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { X } from 'lucide-react';
+import { useI18n } from '../i18n';
+
+interface ModalDialogProps {
+  open: boolean;
+  title: string;
+  className?: string;
+  headerExtra?: ReactNode;
+  bodyRef?: RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+/**
+ * Boîte de dialogue modale native <dialog> avec showModal(),
+ * closedby="any" et repli de fermeture au clic extérieur pour Safari.
+ */
+export function ModalDialog({
+  open,
+  title,
+  className,
+  headerExtra,
+  bodyRef,
+  onClose,
+  children,
+}: ModalDialogProps) {
+  const { t } = useI18n();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (open && !dialog.open) {
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // Ignorer
+      }
+      dialog.showModal();
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const handleClose = () => {
+      dialog.returnValue = '';
+      onClose();
+    };
+
+    dialog.addEventListener('close', handleClose);
+
+    // Repli light-dismiss pour les navigateurs sans support natif de closedby="any"
+    let pressedOutside = false;
+    const isOutside = (e: PointerEvent) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      );
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        pressedOutside = isOutside(e);
+      }
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        if (pressedOutside && isOutside(e) && dialog.open) {
+          dialog.close();
+        }
+        pressedOutside = false;
+      }
+    };
+
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [onClose]);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className={className ? `serom-dialog ${className}` : 'serom-dialog'}
+      aria-labelledby={titleId}
+      {...({ closedby: 'any' } as Record<string, string>)}
+    >
+      <div className="serom-dialog-header">
+        <h1 id={titleId} className="serom-dialog-title">
+          {title}
+        </h1>
+        <button
+          type="button"
+          className="serom-dialog-close"
+          onClick={() => dialogRef.current?.close()}
+          aria-label={t.common.closeWindow}
+        >
+          <X size={18} />
+        </button>
+      </div>
+      {headerExtra && <div className="serom-dialog-subheader">{headerExtra}</div>}
+      <div ref={bodyRef} className="serom-dialog-body">
+        {children}
+      </div>
+    </dialog>
+  );
+}

@@ -1,0 +1,23 @@
+node_modules
+dist
+dist-ssr
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+
+# Android / Gradle / Signatures locales (jamais versionnés)
+android/.gradle
+android/build
+android/app/build
+android/app/src/main/jniLibs
+android/local.properties
+android/captures
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+playstore-assets/
+serom-keys/

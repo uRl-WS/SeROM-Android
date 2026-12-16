@@ -1,0 +1,397 @@
+/**
+ * @author Thomas Perrot <thomas.perrot35@gmail.com>
+ * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @license GPL-3.0-or-later
+ */
+
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
+import { StatusBar, Style } from '@capacitor/status-bar';
+import type {
+  BiosFileName,
+  ColorSchemePreference,
+  ConsoleId,
+} from '../types/serom';
+
+export interface NativeImportedRom {
+  id: string;
+  title: string;
+  fileName: string;
+  consoleId: ConsoleId;
+  sizeBytes: number;
+  nativePath: string;
+  hasExistingSram?: boolean;
+  existingSramUpdatedAt?: number | null;
+}
+
+export interface NativeImportResult {
+  imported: NativeImportedRom[];
+  errors: string[];
+  cancelled?: boolean;
+}
+
+export interface SeromStoragePlugin {
+  /** Ouvre le sélecteur Android SAF et extrait ROM/.zip/.7z en streaming vers filesDir/serom/roms */
+  pickAndImportRoms(): Promise<NativeImportResult>;
+  /** Écrit un fichier ROM binaire (base64) si importé hors SAF (repli) */
+  writeRomBase64(options: {
+    romId: string;
+    fileName: string;
+    dataBase64: string;
+  }): Promise<{ nativePath: string; sizeBytes: number }>;
+  /** Lit une ROM native (utilisé par Nostalgist en PR 1 avant le passage à LibretroDroid en PR 2) */
+  readRomBase64(options: { romId: string }): Promise<{
+    dataBase64: string;
+    fileName: string;
+    nativePath: string;
+  }>;
+  /** Retourne le chemin absolu sur disque d'une ROM native */
+  getRomPath(options: { romId: string }): Promise<{
+    exists: boolean;
+    nativePath: string | null;
+  }>;
+  /** Supprime la ROM (et optionnellement ses sauvegardes si keepSaves === false) */
+  deleteRomFiles(options: {
+    romId: string;
+    keepSaves?: boolean;
+    consoleId?: ConsoleId;
+  }): Promise<{
+    migratedToId?: string | null;
+    migratedStatesDir?: string | null;
+  }>;
+
+  /** Vérifie rapidement si un fichier SRAM .sav existe pour cette empreinte ROM */
+  checkSramExists(options: { romId: string }): Promise<{
+    exists: boolean;
+    updatedAt: number | null;
+  }>;
+
+  /** Sauvegardes cartouche SRAM (.sav / .srm) */
+  writeSramBase64(options: {
+    romId: string;
+    dataBase64: string;
+  }): Promise<{ nativePath: string; sizeBytes: number }>;
+  readSramBase64(options: { romId: string }): Promise<{
+    exists: boolean;
+    dataBase64: string | null;
+    nativePath: string | null;
+  }>;
+  deleteSramFile(options: { romId: string }): Promise<void>;
+
+  /** Instantanés (Save States) sur disque natif */
+  writeSaveStateBase64(options: {
+    romId: string;
+    stateId: string;
+    dataBase64: string;
+  }): Promise<{ nativePath: string; sizeBytes: number }>;
+  writeSaveStateChunk(options: {
+    romId: string;
+    stateId: string;
+    chunkBase64: string;
+    append: boolean;
+  }): Promise<{ nativePath: string; sizeBytes: number }>;
+  readSaveStateBase64(options: {
+    romId: string;
+    stateId: string;
+  }): Promise<{ exists: boolean; dataBase64: string | null }>;
+  deleteSaveStateFile(options: {
+    romId: string;
+    stateId: string;
+  }): Promise<void>;
+
+  /** Fichiers système BIOS DS optionnels */
+  writeBiosBase64(options: {
+    fileName: BiosFileName;
+    dataBase64: string;
+  }): Promise<{ nativePath: string }>;
+  readBiosBase64(options: {
+    fileName: BiosFileName;
+  }): Promise<{ exists: boolean; dataBase64: string | null }>;
+  deleteBiosFile(options: { fileName: BiosFileName }): Promise<void>;
+  listBiosFiles(): Promise<{ files: BiosFileName[]; biosDir: string }>;
+
+  /** Partage / Export natif via Android FileProvider (Intent.ACTION_SEND) */
+  shareFileBase64(options: {
+    fileName: string;
+    mimeType: string;
+    dataBase64: string;
+    chooserTitle?: string;
+  }): Promise<{ shared: boolean }>;
+}
+
+export interface SeromSystemPlugin {
+  /** Active ou désactive le plein écran immersif Android (barres système cachées, swipe transitoire) */
+  setImmersiveMode(options: { enabled: boolean }): Promise<{ immersive: boolean }>;
+  /** Empêche la mise en veille de l'écran pendant une partie (manettes Bluetooth) */
+  setKeepScreenOn(options: { enabled: boolean }): Promise<void>;
+  /** Récupère le statut actuel du mode immersif */
+  getSystemInfo(): Promise<{
+    sdkInt: number;
+    immersive: boolean;
+    appVersion: string;
+  }>;
+}
+
+export interface SeromEmulatorPlugin {
+  launch(options: {
+    consoleId: ConsoleId;
+    romId: string;
+    romPath: string;
+    screenFilter: string;
+    dsScreenMode: string;
+    orientation: string;
+    n64RenderMode?: string;
+    muted: boolean;
+    leftPx: number;
+    topPx: number;
+    widthPx: number;
+    heightPx: number;
+  }): Promise<{ started: boolean; core: string }>;
+  setViewportRect(options: {
+    leftPx: number;
+    topPx: number;
+    widthPx: number;
+    heightPx: number;
+  }): Promise<void>;
+  setDsScreenLayout(options: {
+    mode: string;
+    orientation: string;
+  }): Promise<void>;
+  setScreenFilter(options: { filter: string }): Promise<void>;
+  sendButton(options: { button: string; pressed: boolean }): Promise<void>;
+  releaseAllButtons(): Promise<void>;
+  sendAnalog(options: {
+    stick: 'left' | 'right';
+    x: number;
+    y: number;
+  }): Promise<void>;
+  sendTouchPointer(options: {
+    u: number;
+    v: number;
+    pressed: boolean;
+  }): Promise<void>;
+  setPaused(options: { paused: boolean }): Promise<void>;
+  setFastForward(options: {
+    enabled: boolean;
+    ratio: number;
+  }): Promise<{ fastForward: boolean }>;
+  setMuted(options: { muted: boolean }): Promise<{ muted: boolean }>;
+  restart(): Promise<void>;
+  saveStateToFile(options: {
+    romId: string;
+    stateId: string;
+  }): Promise<{
+    nativePath: string;
+    sizeBytes: number;
+    thumbnailDataUrl: string | null;
+  }>;
+  loadStateFromFile(options: {
+    romId: string;
+    stateId: string;
+  }): Promise<{ loaded: boolean }>;
+  saveSramToFile(options: {
+    romId: string;
+  }): Promise<{ saved: boolean; sizeBytes?: number; nativePath?: string }>;
+  captureAndShareScreenshot(options: {
+    fileName: string;
+    chooserTitle?: string;
+  }): Promise<{ shared: boolean }>;
+  setCheat(options: {
+    index: number;
+    enabled: boolean;
+    code: string;
+  }): Promise<void>;
+  destroy(): Promise<void>;
+}
+
+export const SeromEmulator = registerPlugin<SeromEmulatorPlugin>('SeromEmulator');
+export const SeromStorage = registerPlugin<SeromStoragePlugin>('SeromStorage');
+export const SeromSystem = registerPlugin<SeromSystemPlugin>('SeromSystem');
+
+export function isNativeAndroid(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export async function setNativeImmersiveMode(enabled: boolean): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await SeromSystem.setImmersiveMode({ enabled });
+    return res.immersive;
+  } catch {
+    return false;
+  }
+}
+
+export async function setNativeKeepScreenOn(enabled: boolean): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await SeromSystem.setKeepScreenOn({ enabled });
+  } catch {
+    // Ignorer si indisponible
+  }
+}
+
+/**
+ * Écoute le bouton / geste Retour matériel Android.
+ * Retourne une fonction de nettoyage synchrone.
+ */
+export function subscribeAndroidBackButton(
+  handler: () => void
+): () => void {
+  if (!isNativeAndroid()) return () => undefined;
+
+  let removed = false;
+  let removeHandle: (() => Promise<void>) | null = null;
+
+  void CapApp.addListener('backButton', () => {
+    handler();
+  }).then((listener) => {
+    if (removed) {
+      void listener.remove();
+    } else {
+      removeHandle = () => listener.remove();
+    }
+  });
+
+  return () => {
+    removed = true;
+    if (removeHandle) {
+      void removeHandle();
+    }
+  };
+}
+
+/**
+ * Écoute le passage en arrière-plan / premier plan sur Android
+ * (pour mettre en pause et persister la SRAM immédiatement).
+ */
+export function subscribeAndroidAppState(
+  handler: (isActive: boolean) => void
+): () => void {
+  if (!isNativeAndroid()) return () => undefined;
+
+  let removed = false;
+  let removeHandle: (() => Promise<void>) | null = null;
+
+  void CapApp.addListener('appStateChange', ({ isActive }) => {
+    handler(isActive);
+  }).then((listener) => {
+    if (removed) {
+      void listener.remove();
+    } else {
+      removeHandle = () => listener.remove();
+    }
+  });
+
+  return () => {
+    removed = true;
+    if (removeHandle) {
+      void removeHandle();
+    }
+  };
+}
+
+export function exitAndroidApp(): void {
+  if (!isNativeAndroid()) return;
+  void CapApp.exitApp();
+}
+
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+export function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+export async function blobToBase64(blob: Blob): Promise<string> {
+  return arrayBufferToBase64(await blob.arrayBuffer());
+}
+
+/**
+ * Exporte un fichier binaire (.sav, .png) :
+ * - Sur Android natif : ouvre la feuille de partage système (Drive, Quick Share, Fichiers, etc.).
+ * - Sur navigateur Web : téléchargement direct classique.
+ */
+export async function exportBinaryFile(
+  blob: Blob,
+  fileName: string,
+  mimeType: string,
+  chooserTitle = 'Partager ou enregistrer'
+): Promise<void> {
+  if (isNativeAndroid()) {
+    const dataBase64 = await blobToBase64(blob);
+    await SeromStorage.shareFileBase64({
+      fileName,
+      mimeType,
+      dataBase64,
+      chooserTitle,
+    });
+    return;
+  }
+
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Chemin rapide pour les captures d'écran PNG sur Android :
+ * évite la double conversion Blob -> ArrayBuffer -> btoa en JS.
+ */
+export async function exportBase64File(
+  dataBase64: string,
+  fileName: string,
+  mimeType: string,
+  chooserTitle = 'Partager ou enregistrer'
+): Promise<void> {
+  if (isNativeAndroid()) {
+    await SeromStorage.shareFileBase64({
+      fileName,
+      mimeType,
+      dataBase64,
+      chooserTitle,
+    });
+    return;
+  }
+
+  const blob = new Blob([base64ToArrayBuffer(dataBase64)], { type: mimeType });
+  await exportBinaryFile(blob, fileName, mimeType, chooserTitle);
+}
+
+/**
+ * Synchronise la couleur des icônes de la barre de statut Android avec le thème actif
+ * (icônes noires sur thème Clair, icônes blanches sur thème Sombre).
+ */
+export async function setNativeStatusBarTheme(
+  scheme: ColorSchemePreference
+): Promise<void> {
+  if (!isNativeAndroid()) return;
+  const isLight =
+    scheme === 'light' ||
+    (scheme === 'system' &&
+      typeof window !== 'undefined' &&
+      !window.matchMedia('(prefers-color-scheme: dark)').matches);
+  try {
+    await StatusBar.setStyle({ style: isLight ? Style.Light : Style.Dark });
+  } catch {
+    // Ignorer si indisponible
+  }
+}
