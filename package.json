@@ -1,0 +1,42 @@
+{
+  "name": "serom",
+  "private": true,
+  "version": "1.0.0",
+  "author": "Thomas Perrot <thomas.perrot35@gmail.com>",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc && vite build",
+    "build:android": "node -e \"process.env.VITE_TARGET='android'; const { execSync } = require('child_process'); execSync('npx tsc && npx vite build', { stdio: 'inherit', env: process.env });\"",
+    "cap:sync": "npm run build:android && npx cap sync android",
+    "cap:assets": "npx capacitor-assets generate --android --assetPath assets-android --iconBackgroundColor #e8e4d8 --iconBackgroundColorDark #0f141c --splashBackgroundColor #e8e4d8 --splashBackgroundColorDark #0f141c",
+    "android:cores": "node scripts/fetch-android-cores.mjs",
+    "android:apk": "npm run cap:sync && cd android && .\\gradlew.bat assembleDebug",
+    "android:aab": "npm run cap:sync && cd android && .\\gradlew.bat bundleRelease",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/haptics": "^8.0.0",
+    "@capacitor/splash-screen": "^8.0.2",
+    "@capacitor/status-bar": "^8.0.4",
+    "7z-wasm": "^1.2.0",
+    "lucide-react": "^0.511.0",
+    "nostalgist": "^0.21.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^8.6.3",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.5.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vite-plugin-pwa": "^1.0.0"
+  }
+}

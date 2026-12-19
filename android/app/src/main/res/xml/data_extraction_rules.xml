@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Sauvegarde cloud Android 12+ (Google One) : uniquement les .sav (<= 25 Mo). -->
+        <include domain="file" path="serom/saves" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Transfert appareil à appareil : uniquement les .sav compatibles réimport. -->
+        <include domain="file" path="serom/saves" />
+    </device-transfer>
+</data-extraction-rules>

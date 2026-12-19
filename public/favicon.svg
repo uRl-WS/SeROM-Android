@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="serom-fav-liq" x1="32" y1="33" x2="32" y2="49" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1fe6c8" />
+      <stop offset="50%" stop-color="#3ded84" />
+      <stop offset="100%" stop-color="#bff71e" />
+    </linearGradient>
+    <clipPath id="fav-flask-clip">
+      <path d="M28.5 17.5h7v7.5l7.8 18c1 2.4-.8 5-3.4 5H24.1c-2.6 0-4.4-2.6-3.4-5l7.8-18v-7.5Z" />
+    </clipPath>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#e9e5da" />
+  <path d="M16 17h28a2 2 0 0 1 2 2v1h2a2 2 0 0 1 2 2v28a2.5 2.5 0 0 1-2.5 2.5h-31A2.5 2.5 0 0 1 14 50V19a2 2 0 0 1 2-2Z" fill="#171e29" />
+  <rect x="14" y="22.5" width="4.5" height="2" rx="1" fill="#e9e5da" />
+  <rect x="14" y="26" width="4.5" height="2" rx="1" fill="#e9e5da" />
+  <rect x="45.5" y="22.5" width="4.5" height="2" rx="1" fill="#e9e5da" />
+  <rect x="45.5" y="26" width="4.5" height="2" rx="1" fill="#e9e5da" />
+  <path d="M27.5 16.5h9v8.5l8 18.5c1.4 3.3-1 7-4.6 7H24.1c-3.6 0-6-3.7-4.6-7l8-18.5v-8.5Z" fill="#171e29" stroke="#e9e5da" stroke-width="2.5" stroke-linejoin="round" />
+  <rect x="26" y="14" width="12" height="3.2" rx="1.6" fill="#171e29" />
+  <rect x="28.5" y="16.5" width="7" height="2.4" fill="#171e29" />
+  <g clip-path="url(#fav-flask-clip)">
+    <path d="M19 34.5c3.5-2 7-1.6 11.2.8s7.8 2 12.2.2L44.5 49h-25l-.5-14.5Z" fill="url(#serom-fav-liq)" />
+  </g>
+  <path d="M30.5 37.5h3v2.5h2.5v3h-2.5v2.5h-3V43H28v-3h2.5v-2.5Z" fill="#171e29" />
+  <circle cx="31.5" cy="28" r="1.4" fill="#b81d52" />
+  <circle cx="34.5" cy="31.8" r="2" fill="#b81d52" />
+</svg>

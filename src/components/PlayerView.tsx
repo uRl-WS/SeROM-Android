@@ -1,0 +1,2413 @@
+/**
+ * @author Thomas Perrot <thomas.perrot35@gmail.com>
+ * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @license GPL-3.0-or-later
+ */
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  Eye,
+  EyeOff,
+  FastForward,
+  GripHorizontal,
+  LogOut,
+  Play,
+  RotateCcw,
+  Save,
+} from 'lucide-react';
+import {
+  CONSOLES,
+  computeIdealLayout,
+  getShellTheme,
+} from '../data/shells';
+import {
+  createEmulatorEngine,
+  type EmulatorEngine,
+} from '../emulator/engine';
+import { useI18n } from '../i18n';
+import {
+  exportBase64File,
+  exportBinaryFile,
+  isNativeAndroid,
+  setNativeImmersiveMode,
+  setNativeKeepScreenOn,
+  subscribeAndroidAppState,
+  subscribeAndroidBackButton,
+} from '../platform/nativeBridge';
+import {
+  clearSavedLayout,
+  deleteSaveState,
+  getAllBiosFiles,
+  getAutoSaveState,
+  getAutoSaveStateId,
+  getRomRecord,
+  getSavedLayout,
+  getSram,
+  listSaveStates,
+  loadRomBinary,
+  loadSaveStateBlob,
+  putSaveState,
+  putSaveStateMetadataOnly,
+  saveCustomLayout,
+  savePreferredShell,
+  saveSram,
+  updateRomMetadata,
+} from '../storage/db';
+import type {
+  AnalogStickId,
+  AppSettings,
+  ConsoleControlLayout,
+  ControlGroupId,
+  DsScreenMode,
+  FaceButtonsLayout,
+  MegaDrivePadMode,
+  N64RenderMode,
+  OrientationMode,
+  RetroButton,
+  RomMetadata,
+  SaveStateEntry,
+  ScreenFilter,
+  ShellThemeId,
+} from '../types/serom';
+import { playUiTone, triggerHaptic } from '../utils/haptics';
+import { normalizeImportedSram } from '../utils/romParser';
+import {
+  FaceButtonsCluster,
+  ShoulderCluster,
+  SystemCluster,
+} from './ActionButtons';
+import { AnalogStickControl } from './AnalogStickControl';
+import { DPadControl } from './DPadControl';
+import { InGameMenuDialog } from './InGameMenuDialog';
+import { ModalDialog } from './ModalDialog';
+import { SeromFlaskLoader } from './SeromFlaskLoader';
+
+interface PlayerViewProps {
+  rom: RomMetadata;
+  initialSaveState?: SaveStateEntry | null;
+  skipAutoResume?: boolean;
+  settings: AppSettings;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onRomUpdated: (rom: RomMetadata) => void;
+  onNotify: (message: string, durationMs?: number) => void;
+  onExit: () => void;
+}
+
+const KEYBOARD_MAP: Record<string, RetroButton> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  KeyX: 'a',
+  KeyZ: 'b',
+  KeyW: 'b',
+  KeyD: 'x',
+  KeyC: 'y',
+  KeyA: 'l',
+  KeyQ: 'l',
+  KeyS: 'r',
+  Enter: 'start',
+  ShiftLeft: 'select',
+  ShiftRight: 'select',
+};
+
+const SCALE_MIN = 0.72;
+const SCALE_MAX = 1.36;
+const SCREEN_ZOOM_MIN = 68;
+const SCREEN_ZOOM_MAX = 100;
+const DS_SCREEN_GAP = 6;
+const DS_SINGLE_ASPECT = 256 / 192;
+
+function toSliderPercent(value: number, min: number, max: number): number {
+  if (max <= min) return 0;
+  const pct = ((value - min) / (max - min)) * 100;
+  return Math.round(Math.max(0, Math.min(100, pct)));
+}
+
+function fromSliderPercent(percent: number, min: number, max: number): number {
+  const clamped = Math.max(0, Math.min(100, percent));
+  return min + (clamped / 100) * (max - min);
+}
+
+function getCurrentViewport(): {
+  width: number;
+  height: number;
+  autoOrientation: OrientationMode;
+} {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const autoOrientation: OrientationMode =
+    width > height * 1.15 && height < 680 ? 'landscape' : 'portrait';
+  return { width, height, autoOrientation };
+}
+
+export function PlayerView({
+  rom,
+  initialSaveState = null,
+  skipAutoResume = false,
+  settings,
+  onUpdateSettings,
+  onRomUpdated,
+  onNotify,
+  onExit,
+}: PlayerViewProps) {
+  const { lang, t } = useI18n();
+  const spec = CONSOLES[rom.consoleId];
+  const isDs = rom.consoleId === 'ds';
+
+  const chassisRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const bezelRef = useRef<HTMLDivElement>(null);
+  const nativeViewportRef = useRef<HTMLDivElement>(null);
+  const editPanelRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const isNativePlayer = isNativeAndroid();
+  const dsTopCanvasRef = useRef<HTMLCanvasElement>(null);
+  const dsBottomCanvasRef = useRef<HTMLCanvasElement>(null);
+  const dsBottomPaneRef = useRef<HTMLDivElement>(null);
+  const deckRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<EmulatorEngine | null>(null);
+  const sessionStartRef = useRef<number>(Date.now());
+  const playTimeBaseRef = useRef<number>(rom.playTimeSeconds);
+  const lastQuickSaveAtRef = useRef<number | null>(null);
+  const autoSavingRef = useRef<boolean>(false);
+  const exitingRef = useRef<boolean>(false);
+  const historyGuardRef = useRef<boolean>(false);
+
+  const [viewport, setViewport] = useState(getCurrentViewport);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>(
+    () => ({
+      width: Math.min(window.innerWidth, 540),
+      height: window.innerHeight,
+    })
+  );
+  const [orientationOverride, setOrientationOverride] =
+    useState<OrientationMode | null>(null);
+  const orientation: OrientationMode =
+    orientationOverride ?? viewport.autoOrientation;
+
+  const [shellTheme, setShellTheme] = useState<ShellThemeId>(
+    rom.preferredShell ?? settings.defaultShell
+  );
+  const [screenFilter, setScreenFilter] = useState<ScreenFilter>(
+    settings.screenFilter
+  );
+  const [dsScreenMode, setDsScreenMode] = useState<DsScreenMode>('both');
+  const [megaDrivePadMode, setMegaDrivePadMode] = useState<MegaDrivePadMode>(
+    rom.megaDrivePadMode ?? '3btn'
+  );
+  const [n64RenderMode, setN64RenderMode] = useState<N64RenderMode>(
+    rom.n64RenderMode ?? 'auto'
+  );
+  const [status, setStatus] = useState<'loading' | 'running' | 'error'>('loading');
+  const [errorMessage, setErrorMessage] = useState<string>('');
+  const [fastForward, setFastForward] = useState(false);
+  const [userPaused, setUserPaused] = useState(false);
+  const [muted, setMuted] = useState(settings.volume <= 0.001);
+  const [isFullscreen, setIsFullscreen] = useState(() => isNativeAndroid());
+  const canFullscreen =
+    isNativeAndroid() ||
+    (typeof document !== 'undefined' && Boolean(document.fullscreenEnabled));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const [savingBeforeExit, setSavingBeforeExit] = useState(false);
+  const [stylusDot, setStylusDot] = useState<{ x: number; y: number } | null>(
+    null
+  );
+  const activeStylusPointerRef = useRef<number | null>(null);
+  const [editMode, setEditMode] = useState(false);
+  const [editPanelGhost, setEditPanelGhost] = useState(false);
+  const [editPanelPos, setEditPanelPos] = useState<{ x: number; y: number } | null>(
+    null
+  );
+  const [movingEditPanel, setMovingEditPanel] = useState(false);
+  const [selectedGroup, setSelectedGroup] = useState<ControlGroupId>('dpad');
+  const [draggingGroup, setDraggingGroup] = useState<ControlGroupId | null>(null);
+  const [saveStates, setSaveStates] = useState<SaveStateEntry[]>([]);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const [layout, setLayout] = useState<ConsoleControlLayout>(() =>
+    computeIdealLayout(
+      rom.consoleId,
+      orientation,
+      viewport.width,
+      viewport.height
+    )
+  );
+
+  const activeFaceLayout: FaceButtonsLayout =
+    rom.consoleId === 'md'
+      ? megaDrivePadMode === '6btn'
+        ? 'md-6'
+        : 'md-3'
+      : spec.faceLayout;
+
+  const groupLabels: Record<ControlGroupId, string> = {
+    dpad:
+      rom.consoleId === 'n64' ? t.player.groupAnalogStick : t.player.groupDpad,
+    ab:
+      activeFaceLayout === 'abxy-diamond'
+        ? t.player.groupAbxy
+        : activeFaceLayout === 'md-3'
+          ? t.player.groupMd3
+          : activeFaceLayout === 'md-6'
+            ? t.player.groupMd6
+            : activeFaceLayout === 'gg-12'
+              ? t.player.groupGg12
+              : activeFaceLayout === 'n64'
+                ? t.player.groupN64
+                : t.player.groupAb,
+    shoulders: t.player.groupShoulders,
+    system:
+      spec.systemLayout === 'start-only' || spec.systemLayout === 'n64-start'
+        ? t.player.groupStartMenu
+        : t.player.groupStartSelect,
+  };
+
+  const dsModeToast = useCallback(
+    (mode: DsScreenMode) =>
+      mode === 'both'
+        ? t.toasts.dsBothToast
+        : mode === 'top'
+          ? t.toasts.dsTopToast
+          : t.toasts.dsBottomToast,
+    [t]
+  );
+
+  // Suivi redimensionnement / rotation physique d'écran + état plein écran
+  useEffect(() => {
+    const handleResize = () => {
+      setViewport((prev) => {
+        const next = getCurrentViewport();
+        if (next.autoOrientation !== prev.autoOrientation) {
+          setOrientationOverride(null);
+        }
+        return next;
+      });
+    };
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      setViewport(getCurrentViewport());
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, []);
+
+  // Observation exacte des dimensions de la scène console (.shell-stage)
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const measure = () => {
+      const rect = stage.getBoundingClientRect();
+      if (rect.width > 32 && rect.height > 32) {
+        setStageSize((prev) =>
+          Math.abs(prev.width - rect.width) > 0.5 ||
+          Math.abs(prev.height - rect.height) > 0.5
+            ? { width: rect.width, height: rect.height }
+            : prev
+        );
+      }
+    };
+
+    measure();
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(measure)
+        : null;
+    observer?.observe(stage);
+    return () => observer?.disconnect();
+  }, [orientation]);
+
+  // Chargement immédiat de la Forme idéale puis éventuel profil sauvegardé
+  useEffect(() => {
+    let cancelled = false;
+    setLayout(
+      computeIdealLayout(
+        rom.consoleId,
+        orientation,
+        viewport.width,
+        viewport.height
+      )
+    );
+    void (async () => {
+      const saved = await getSavedLayout(rom.consoleId, orientation);
+      if (cancelled || !saved) return;
+      setLayout(saved);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [rom.consoleId, orientation, viewport.width, viewport.height]);
+
+  const refreshSaveStates = useCallback(async () => {
+    const items = await listSaveStates(rom.id);
+    setSaveStates(items);
+  }, [rom.id]);
+
+  useEffect(() => {
+    void refreshSaveStates();
+  }, [refreshSaveStates]);
+
+  const persistProgress = useCallback(async () => {
+    const engine = engineRef.current;
+    if (engine?.active) {
+      if (engine.saveSramNative) {
+        const res = await engine.saveSramNative(rom.id);
+        if (res.saved) {
+          const updatedSram = await updateRomMetadata(rom.id, {
+            hasSram: true,
+            sramUpdatedAt: Date.now(),
+          });
+          if (updatedSram) onRomUpdated(updatedSram);
+        }
+      } else {
+        const sram = await engine.readSram();
+        if (sram) {
+          await saveSram(rom.id, sram);
+        }
+      }
+    }
+    const elapsed = Math.floor((Date.now() - sessionStartRef.current) / 1000);
+    if (elapsed >= 5) {
+      const nextSeconds = playTimeBaseRef.current + elapsed;
+      playTimeBaseRef.current = nextSeconds;
+      sessionStartRef.current = Date.now();
+      const updated = await updateRomMetadata(rom.id, {
+        playTimeSeconds: nextSeconds,
+        lastPlayedAt: Date.now(),
+      });
+      if (updated) onRomUpdated(updated);
+    }
+  }, [rom.id, onRomUpdated]);
+
+  const saveAutoState = useCallback(async (): Promise<boolean> => {
+    if (!settings.autoSaveEnabled || autoSavingRef.current) return false;
+    const engine = engineRef.current;
+    if (!engine?.active) return false;
+    autoSavingRef.current = true;
+    try {
+      const now = Date.now();
+      const stateId = getAutoSaveStateId(rom.id);
+      if (engine.saveStateNative) {
+        const { nativePath, thumbnailDataUrl } = await engine.saveStateNative(
+          rom.id,
+          stateId
+        );
+        const entry: SaveStateEntry = {
+          id: stateId,
+          romId: rom.id,
+          slot: 0,
+          label: 'Auto',
+          isAuto: true,
+          createdAt: now,
+          nativePath,
+          thumbnailDataUrl,
+        };
+        await putSaveStateMetadataOnly(entry);
+      } else {
+        const { stateBlob, thumbnailDataUrl } = await engine.saveState();
+        const entry: SaveStateEntry = {
+          id: stateId,
+          romId: rom.id,
+          slot: 0,
+          label: 'Auto',
+          isAuto: true,
+          createdAt: now,
+          stateBlob,
+          thumbnailDataUrl,
+        };
+        await putSaveState(entry);
+      }
+      lastQuickSaveAtRef.current = now;
+      return true;
+    } catch {
+      return false;
+    } finally {
+      autoSavingRef.current = false;
+    }
+  }, [rom.id, settings.autoSaveEnabled]);
+
+  // Lancement du moteur (Nostalgist WebAssembly sur Web ; LibretroDroid natif sur Android)
+  useEffect(() => {
+    let cancelled = false;
+    const engine = createEmulatorEngine();
+    engineRef.current = engine;
+    sessionStartRef.current = Date.now();
+
+    setStatus('loading');
+    setErrorMessage('');
+    setFastForward(false);
+    setUserPaused(false);
+
+    void (async () => {
+      try {
+        const record = await getRomRecord(rom.id);
+        if (!record) {
+          throw new Error(t.player.cartridgeNotFound);
+        }
+        const [romData, sramBlob, biosFiles] = await Promise.all([
+          engine.kind === 'web-wasm'
+            ? loadRomBinary(record)
+            : Promise.resolve(undefined),
+          getSram(rom.id),
+          record.consoleId === 'ds' ? getAllBiosFiles() : Promise.resolve([]),
+        ]);
+        if (cancelled || (!canvasRef.current && engine.kind === 'web-wasm')) return;
+
+        const vpRect = nativeViewportRef.current?.getBoundingClientRect();
+        const initialViewportRect =
+          vpRect && vpRect.width > 32 && vpRect.height > 32
+            ? {
+                left: vpRect.left,
+                top: vpRect.top,
+                width: vpRect.width,
+                height: vpRect.height,
+                devicePixelRatio: window.devicePixelRatio || 1,
+              }
+            : undefined;
+
+        await engine.launch({
+          canvas: canvasRef.current as HTMLCanvasElement,
+          consoleId: record.consoleId,
+          romId: record.id,
+          fileName: record.fileName,
+          romData,
+          romPath: record.nativePath,
+          sramBlob,
+          biosFiles,
+          megaDrivePadMode,
+          n64RenderMode,
+          screenFilter,
+          dsScreenMode,
+          orientation,
+          initialViewportRect,
+          volume: muted ? 0 : settings.volume,
+          fastForwardRatio: settings.fastForwardSpeed,
+        });
+
+        if (cancelled) {
+          await engine.destroy();
+          return;
+        }
+
+        setStatus('running');
+        if (initialSaveState && reloadNonce === 0) {
+          try {
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            );
+            if (!cancelled && engine.active) {
+              if (engine.loadStateNative) {
+                await engine.loadStateNative(rom.id, initialSaveState.id);
+              } else {
+                const stateBlob = await loadSaveStateBlob(initialSaveState);
+                await engine.loadState(stateBlob);
+              }
+              onNotify(t.toasts.stateLoaded);
+            }
+          } catch {
+            onNotify(t.toasts.stateLoadOnStartError);
+          }
+        } else if (!skipAutoResume && settings.autoSaveEnabled && reloadNonce === 0) {
+          try {
+            const autoEntry = await getAutoSaveState(rom.id);
+            if (autoEntry && !cancelled && engine.active) {
+              await new Promise<void>((resolve) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => resolve())
+                )
+              );
+              if (!cancelled && engine.active) {
+                if (engine.loadStateNative) {
+                  await engine.loadStateNative(rom.id, autoEntry.id);
+                } else {
+                  const stateBlob = await loadSaveStateBlob(autoEntry);
+                  await engine.loadState(stateBlob);
+                }
+                onNotify(t.toasts.autoResumed, 2200);
+              }
+            }
+          } catch {
+            // Repli silencieux : la cartouche démarre normalement si l'auto-save est incompatible
+          }
+        }
+        const updated = await updateRomMetadata(rom.id, {
+          lastPlayedAt: Date.now(),
+        });
+        if (updated) onRomUpdated(updated);
+      } catch (err) {
+        if (cancelled) return;
+        setStatus('error');
+        setErrorMessage(
+          err instanceof Error ? err.message : t.player.cannotStartEmulator
+        );
+      }
+    })();
+
+    const autoSaveTimer = window.setInterval(() => {
+      void persistProgress();
+    }, 25000);
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        void persistProgress();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(autoSaveTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      void (async () => {
+        await persistProgress();
+        await engine.destroy();
+      })();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rom.id, reloadNonce]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine?.active) return;
+    if (userPaused || menuOpen || editMode || exitConfirmOpen) {
+      engine.releaseAllButtons();
+      engine.pause();
+    } else {
+      engine.resume();
+    }
+  }, [userPaused, menuOpen, editMode, exitConfirmOpen]);
+
+  // Transparence WebView + découpe exacte de la coque autour de GLRetroView (Android natif)
+  useEffect(() => {
+    if (!isNativePlayer || status !== 'running') {
+      document.documentElement.classList.remove('is-native-playing');
+      document.body.classList.remove('is-native-playing');
+      return;
+    }
+
+    document.documentElement.classList.add('is-native-playing');
+    document.body.classList.add('is-native-playing');
+
+    const syncNativeViewport = () => {
+      const vp = nativeViewportRef.current;
+      const chassis = chassisRef.current;
+      if (!vp || !chassis) return;
+      const vpRect = vp.getBoundingClientRect();
+      const chRect = chassis.getBoundingClientRect();
+      if (vpRect.width < 32 || vpRect.height < 32) return;
+
+      const holeLeft = Math.max(0, vpRect.left - chRect.left);
+      const holeTop = Math.max(0, vpRect.top - chRect.top);
+      const holeRight = Math.min(chRect.width, vpRect.right - chRect.left);
+      const holeBottom = Math.min(chRect.height, vpRect.bottom - chRect.top);
+
+      chassis.style.setProperty('--hole-left', `${holeLeft.toFixed(1)}px`);
+      chassis.style.setProperty('--hole-top', `${holeTop.toFixed(1)}px`);
+      chassis.style.setProperty('--hole-right', `${holeRight.toFixed(1)}px`);
+      chassis.style.setProperty('--hole-bottom', `${holeBottom.toFixed(1)}px`);
+
+      const bezel = bezelRef.current;
+      if (bezel) {
+        const bzRect = bezel.getBoundingClientRect();
+        const bzLeft = Math.max(0, vpRect.left - bzRect.left);
+        const bzTop = Math.max(0, vpRect.top - bzRect.top);
+        const bzRight = Math.min(bzRect.width, vpRect.right - bzRect.left);
+        const bzBottom = Math.min(bzRect.height, vpRect.bottom - bzRect.top);
+        bezel.style.setProperty('--bezel-hole-left', `${bzLeft.toFixed(1)}px`);
+        bezel.style.setProperty('--bezel-hole-top', `${bzTop.toFixed(1)}px`);
+        bezel.style.setProperty('--bezel-hole-right', `${bzRight.toFixed(1)}px`);
+        bezel.style.setProperty('--bezel-hole-bottom', `${bzBottom.toFixed(1)}px`);
+      }
+
+      engineRef.current?.setViewportRect?.({
+        left: vpRect.left,
+        top: vpRect.top,
+        width: vpRect.width,
+        height: vpRect.height,
+        devicePixelRatio: window.devicePixelRatio || 1,
+      });
+    };
+
+    const rafId = requestAnimationFrame(() => {
+      syncNativeViewport();
+      requestAnimationFrame(syncNativeViewport);
+    });
+    const observer =
+      typeof ResizeObserver !== 'undefined' && nativeViewportRef.current
+        ? new ResizeObserver(syncNativeViewport)
+        : null;
+    if (nativeViewportRef.current) {
+      observer?.observe(nativeViewportRef.current);
+    }
+    window.addEventListener('resize', syncNativeViewport);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener('resize', syncNativeViewport);
+      document.documentElement.classList.remove('is-native-playing');
+      document.body.classList.remove('is-native-playing');
+    };
+  }, [isNativePlayer, status, stageSize, orientation, dsScreenMode, layout.screenRatio]);
+
+  // Synchronisation dynamique du layout DS et du filtre OpenGL ES sur LibretroDroid
+  useEffect(() => {
+    if (!isNativePlayer || !isDs || status !== 'running') return;
+    engineRef.current?.setDsScreenLayout?.(dsScreenMode, orientation);
+  }, [isNativePlayer, isDs, status, dsScreenMode, orientation]);
+
+  useEffect(() => {
+    if (!isNativePlayer || status !== 'running') return;
+    engineRef.current?.setScreenFilter?.(screenFilter);
+  }, [isNativePlayer, status, screenFilter]);
+
+  // Synchronisation DS Web uniquement (recopie 60 ips du canvas melonDS WebAssembly)
+  useEffect(() => {
+    if (!isDs || status !== 'running' || isNativePlayer) return;
+    const srcCanvas = canvasRef.current;
+    if (!srcCanvas) return;
+
+    const syncSourceCss = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = srcCanvas.width > 0 ? srcCanvas.width : 256 * 3;
+      const h = srcCanvas.height > 0 ? srcCanvas.height : 384 * 3;
+      srcCanvas.style.position = 'fixed';
+      srcCanvas.style.left = '0px';
+      srcCanvas.style.top = '0px';
+      srcCanvas.style.width = `${w / dpr}px`;
+      srcCanvas.style.height = `${h / dpr}px`;
+      srcCanvas.style.opacity = '0';
+      srcCanvas.style.pointerEvents = 'none';
+      srcCanvas.style.zIndex = '-1';
+    };
+
+    syncSourceCss();
+    window.addEventListener('resize', syncSourceCss);
+
+    let rafId = 0;
+    const blitScreens = () => {
+      const sw = srcCanvas.width;
+      const sh = srcCanvas.height;
+      const halfH = Math.floor(sh / 2);
+
+      if (sw > 0 && halfH > 0) {
+        const topCanvas = dsTopCanvasRef.current;
+        if (topCanvas && dsScreenMode !== 'bottom') {
+          const topCtx = topCanvas.getContext('2d', { alpha: false });
+          if (topCtx) {
+            topCtx.imageSmoothingEnabled = false;
+            topCtx.drawImage(
+              srcCanvas,
+              0,
+              0,
+              sw,
+              halfH,
+              0,
+              0,
+              topCanvas.width,
+              topCanvas.height
+            );
+          }
+        }
+
+        const bottomCanvas = dsBottomCanvasRef.current;
+        if (bottomCanvas && dsScreenMode !== 'top') {
+          const bottomCtx = bottomCanvas.getContext('2d', { alpha: false });
+          if (bottomCtx) {
+            bottomCtx.imageSmoothingEnabled = false;
+            bottomCtx.drawImage(
+              srcCanvas,
+              0,
+              halfH,
+              sw,
+              halfH,
+              0,
+              0,
+              bottomCanvas.width,
+              bottomCanvas.height
+            );
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(blitScreens);
+    };
+
+    rafId = requestAnimationFrame(blitScreens);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', syncSourceCss);
+    };
+  }, [isDs, status, dsScreenMode, orientation]);
+
+  const handleButtonChange = useCallback(
+    (button: RetroButton, pressed: boolean) => {
+      const engine = engineRef.current;
+      if (!engine?.active || userPaused || menuOpen || editMode || exitConfirmOpen) return;
+      if (pressed) {
+        engine.pressDown(button);
+      } else {
+        engine.pressUp(button);
+      }
+    },
+    [userPaused, menuOpen, editMode, exitConfirmOpen]
+  );
+
+  const handleTouchPulse = useCallback(() => {
+    triggerHaptic(settings.hapticsEnabled, 9);
+  }, [settings.hapticsEnabled]);
+
+  const handleAnalogChange = useCallback(
+    (stick: AnalogStickId, x: number, y: number) => {
+      const engine = engineRef.current;
+      if (!engine?.active || userPaused || menuOpen || editMode || exitConfirmOpen) return;
+      engine.sendAnalog?.(stick, x, y);
+    },
+    [userPaused, menuOpen, editMode, exitConfirmOpen]
+  );
+
+  const handleLeftStickChange = useCallback(
+    (x: number, y: number) => {
+      handleAnalogChange('left', x, y);
+    },
+    [handleAnalogChange]
+  );
+
+  const handleToggleFastForward = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine?.active) return;
+    const next = engine.toggleFastForward();
+    setFastForward(next);
+    triggerHaptic(settings.hapticsEnabled, 12);
+    playUiTone(settings.soundEffectsEnabled, 'tap');
+    onNotify(
+      next
+        ? t.toasts.fastForwardOn(settings.fastForwardSpeed)
+        : t.toasts.normalSpeed
+    );
+  }, [
+    settings.fastForwardSpeed,
+    settings.hapticsEnabled,
+    settings.soundEffectsEnabled,
+    onNotify,
+    t,
+  ]);
+
+  const handleCycleDsScreenMode = useCallback(() => {
+    const order: DsScreenMode[] = ['both', 'top', 'bottom'];
+    setDsScreenMode((prev) => {
+      const next = order[(order.indexOf(prev) + 1) % order.length];
+      triggerHaptic(settings.hapticsEnabled, 10);
+      playUiTone(settings.soundEffectsEnabled, 'tap');
+      onNotify(dsModeToast(next));
+      return next;
+    });
+  }, [settings.hapticsEnabled, settings.soundEffectsEnabled, onNotify, dsModeToast]);
+
+  // Pont tactile/souris unifié sur l'écran inférieur DS (identique en portrait,
+  // en côte à côte horizontal ou en mode écran tactile unique)
+  const mapToDsCanvasClientCoords = (
+    pane: HTMLDivElement,
+    clientX: number,
+    clientY: number
+  ): { x: number; y: number } | null => {
+    const srcCanvas = canvasRef.current;
+    if (!srcCanvas || srcCanvas.width <= 0 || srcCanvas.height <= 0) return null;
+
+    const paneRect = pane.getBoundingClientRect();
+    if (paneRect.width <= 0 || paneRect.height <= 0) return null;
+
+    const u = Math.max(0, Math.min(1, (clientX - paneRect.left) / paneRect.width));
+    const v = Math.max(0, Math.min(1, (clientY - paneRect.top) / paneRect.height));
+
+    // L'écran tactile DS correspond toujours à la moitié basse (v ∈ [0.5, 1]) du flux melonDS
+    const dsU = u;
+    const dsV = 0.5 + v * 0.5;
+
+    const srcRect = srcCanvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    return {
+      x: srcRect.left + (dsU * srcCanvas.width) / dpr,
+      y: srcRect.top + (dsV * srcCanvas.height) / dpr,
+    };
+  };
+
+  const dispatchDsMouseEvent = (
+    type: 'mouseenter' | 'mousedown' | 'mousemove' | 'mouseup',
+    pane: HTMLDivElement,
+    clientX: number,
+    clientY: number,
+    buttons: number
+  ) => {
+    const srcCanvas = canvasRef.current;
+    if (!srcCanvas) return;
+    const mapped = mapToDsCanvasClientCoords(pane, clientX, clientY);
+    if (!mapped) return;
+    srcCanvas.dispatchEvent(
+      new MouseEvent(type, {
+        bubbles: type !== 'mouseenter',
+        cancelable: true,
+        view: window,
+        button: 0,
+        buttons,
+        clientX: mapped.x,
+        clientY: mapped.y,
+      })
+    );
+  };
+
+  const updateStylusVisual = (
+    pane: HTMLDivElement,
+    clientX: number,
+    clientY: number
+  ) => {
+    const rect = pane.getBoundingClientRect();
+    setStylusDot({
+      x: Math.max(0, Math.min(rect.width, clientX - rect.left)),
+      y: Math.max(0, Math.min(rect.height, clientY - rect.top)),
+    });
+  };
+
+  const handleDsPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (
+      !spec.hasTouchScreen ||
+      dsScreenMode === 'top' ||
+      editMode ||
+      menuOpen ||
+      exitConfirmOpen
+    ) {
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    const pane = dsBottomPaneRef.current;
+    if (!pane) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    activeStylusPointerRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignorer
+    }
+
+    updateStylusVisual(pane, e.clientX, e.clientY);
+    if (engineRef.current?.sendTouchPointer) {
+      const r = pane.getBoundingClientRect();
+      const u = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+      const v = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
+      engineRef.current.sendTouchPointer(u, v, true);
+    } else {
+      dispatchDsMouseEvent('mouseenter', pane, e.clientX, e.clientY, 0);
+      dispatchDsMouseEvent('mousemove', pane, e.clientX, e.clientY, 0);
+      dispatchDsMouseEvent('mousedown', pane, e.clientX, e.clientY, 1);
+    }
+    if (e.pointerType !== 'mouse') {
+      triggerHaptic(settings.hapticsEnabled, 6);
+    }
+  };
+
+  const handleDsPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!spec.hasTouchScreen || dsScreenMode === 'top') return;
+    if (activeStylusPointerRef.current !== e.pointerId) return;
+    const pane = dsBottomPaneRef.current;
+    if (!pane) return;
+
+    e.preventDefault();
+    updateStylusVisual(pane, e.clientX, e.clientY);
+    if (engineRef.current?.sendTouchPointer) {
+      const r = pane.getBoundingClientRect();
+      const u = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+      const v = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
+      engineRef.current.sendTouchPointer(u, v, true);
+    } else {
+      dispatchDsMouseEvent('mousemove', pane, e.clientX, e.clientY, 1);
+    }
+  };
+
+  const handleDsPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!spec.hasTouchScreen) return;
+    if (activeStylusPointerRef.current !== e.pointerId) return;
+    activeStylusPointerRef.current = null;
+    setStylusDot(null);
+
+    const pane = dsBottomPaneRef.current;
+    if (!pane) return;
+    e.preventDefault();
+    if (engineRef.current?.sendTouchPointer) {
+      engineRef.current.sendTouchPointer(0, 0, false);
+    } else {
+      dispatchDsMouseEvent('mouseup', pane, e.clientX, e.clientY, 0);
+    }
+  };
+
+  // Plein écran immersif automatique + écran allumé pendant les parties sur Android natif
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    void setNativeImmersiveMode(true).then((active) => setIsFullscreen(active));
+    void setNativeKeepScreenOn(true);
+    return () => {
+      void setNativeKeepScreenOn(false);
+      void setNativeImmersiveMode(false);
+    };
+  }, []);
+
+  // Pause automatique, reprise auto (1 slot) et sauvegarde SRAM immédiate lors du passage en arrière-plan Android
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    return subscribeAndroidAppState((isActive) => {
+      const engine = engineRef.current;
+      if (!engine?.active) return;
+      if (!isActive) {
+        engine.releaseAllButtons();
+        engine.pause();
+        void (async () => {
+          if (settings.autoSaveEnabled) {
+            await saveAutoState();
+          }
+          await persistProgress();
+        })();
+      } else if (!userPaused && !menuOpen && !editMode && !exitConfirmOpen) {
+        engine.resume();
+      }
+    });
+  }, [
+    userPaused,
+    menuOpen,
+    editMode,
+    exitConfirmOpen,
+    persistProgress,
+    saveAutoState,
+    settings.autoSaveEnabled,
+  ]);
+
+  const handleTogglePause = useCallback(() => {
+    triggerHaptic(settings.hapticsEnabled, 10);
+    playUiTone(settings.soundEffectsEnabled, 'tap');
+    setUserPaused((prev) => {
+      const next = !prev;
+      if (!next) {
+        setMenuOpen(false);
+        onNotify(t.toasts.gameResumed);
+      } else {
+        onNotify(t.toasts.gamePaused);
+      }
+      return next;
+    });
+  }, [settings.hapticsEnabled, settings.soundEffectsEnabled, onNotify, t]);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    if (isNativeAndroid()) {
+      const next = await setNativeImmersiveMode(!isFullscreen);
+      setIsFullscreen(next);
+      triggerHaptic(settings.hapticsEnabled, 10);
+      return;
+    }
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen({
+          navigationUI: 'hide',
+        });
+        triggerHaptic(settings.hapticsEnabled, 10);
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      onNotify(t.toasts.fullscreenPwaTip);
+    }
+  }, [isFullscreen, settings.hapticsEnabled, onNotify, t]);
+
+  const handleToggleOrientation = useCallback(() => {
+    const next: OrientationMode =
+      orientation === 'portrait' ? 'landscape' : 'portrait';
+    setOrientationOverride(next);
+    triggerHaptic(settings.hapticsEnabled, 10);
+    playUiTone(settings.soundEffectsEnabled, 'fit');
+    onNotify(
+      next === 'landscape' ? t.toasts.landscapeToast : t.toasts.portraitToast
+    );
+  }, [
+    orientation,
+    settings.hapticsEnabled,
+    settings.soundEffectsEnabled,
+    onNotify,
+    t,
+  ]);
+
+  const handleScreenshot = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine?.active) {
+      onNotify(t.toasts.captureUnavailable);
+      return;
+    }
+    const safeTitle = rom.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, '-')
+      .replace(/^-|-$/g, '');
+    const fileName = `serom-${safeTitle || 'capture'}.png`;
+
+    if (engine.captureAndShareScreenshotNative) {
+      try {
+        await engine.captureAndShareScreenshotNative(fileName);
+        playUiTone(settings.soundEffectsEnabled, 'save');
+        onNotify(t.toasts.captureReadyToShare);
+      } catch {
+        onNotify(t.toasts.captureFailed);
+      }
+      return;
+    }
+
+    if (isNativeAndroid() && typeof engine.captureScreenshotDataUrl === 'function') {
+      const dataUrl = engine.captureScreenshotDataUrl();
+      if (!dataUrl) {
+        onNotify(t.toasts.captureFailed);
+        return;
+      }
+      const base64 = dataUrl.split(',')[1] ?? '';
+      await exportBase64File(
+        base64,
+        fileName,
+        'image/png',
+        t.toasts.captureShareTitle
+      );
+      playUiTone(settings.soundEffectsEnabled, 'save');
+      onNotify(t.toasts.captureReadyToShare);
+      return;
+    }
+
+    const blob = await engine.captureScreenshotBlob();
+    if (!blob) {
+      onNotify(t.toasts.captureFailed);
+      return;
+    }
+    await exportBinaryFile(blob, fileName, 'image/png', t.toasts.captureShareTitle);
+    playUiTone(settings.soundEffectsEnabled, 'save');
+    onNotify(
+      isNativeAndroid() ? t.toasts.captureReadyToShare : t.toasts.captureSaved
+    );
+  }, [rom.title, settings.soundEffectsEnabled, onNotify, t]);
+
+  // Contrôle clavier (ordinateur)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (exitConfirmOpen) {
+          setExitConfirmOpen(false);
+        } else if (editMode) {
+          setEditMode(false);
+        } else {
+          setMenuOpen((prev) => !prev);
+        }
+        return;
+      }
+      if (userPaused || menuOpen || editMode || exitConfirmOpen) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handleToggleFastForward();
+        return;
+      }
+      const mapped = KEYBOARD_MAP[e.code];
+      if (mapped) {
+        e.preventDefault();
+        engineRef.current?.pressDown(mapped);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const mapped = KEYBOARD_MAP[e.code];
+      if (mapped) {
+        e.preventDefault();
+        engineRef.current?.pressUp(mapped);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [menuOpen, editMode, exitConfirmOpen, handleToggleFastForward]);
+
+  // Support manettes Bluetooth / USB (Gamepad API)
+  useEffect(() => {
+    let rafId = 0;
+    const prevPadState = new Set<RetroButton>();
+    let prevLeftX = 0;
+    let prevLeftY = 0;
+    let prevRightX = 0;
+    let prevRightY = 0;
+
+    const pollGamepad = () => {
+      if (!menuOpen && !editMode && !exitConfirmOpen && engineRef.current?.active) {
+        const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+        const pad = pads.find((p) => p && p.connected);
+        if (pad) {
+          const next = new Set<RetroButton>();
+          const b = pad.buttons;
+          if (b[0]?.pressed) next.add('b');
+          if (b[1]?.pressed) next.add('a');
+          if (b[2]?.pressed) next.add('y');
+          if (b[3]?.pressed) next.add('x');
+          if (b[4]?.pressed) next.add('l');
+          if (b[5]?.pressed) next.add('r');
+          if (b[6]?.pressed) next.add('l2');
+          if (b[7]?.pressed) next.add('r2');
+          if (b[8]?.pressed) next.add('select');
+          if (b[9]?.pressed) next.add('start');
+          if (b[12]?.pressed) next.add('up');
+          if (b[13]?.pressed) next.add('down');
+          if (b[14]?.pressed) next.add('left');
+          if (b[15]?.pressed) next.add('right');
+
+          if (rom.consoleId === 'n64') {
+            const rawLx = pad.axes[0] ?? 0;
+            const rawLy = pad.axes[1] ?? 0;
+            const lx = Math.abs(rawLx) > 0.1 ? rawLx : 0;
+            const ly = Math.abs(rawLy) > 0.1 ? rawLy : 0;
+            if (Math.abs(lx - prevLeftX) > 0.02 || Math.abs(ly - prevLeftY) > 0.02) {
+              prevLeftX = lx;
+              prevLeftY = ly;
+              engineRef.current.sendAnalog?.('left', lx, ly);
+            }
+            const rawRx = pad.axes[2] ?? 0;
+            const rawRy = pad.axes[3] ?? 0;
+            const rx = Math.abs(rawRx) > 0.2 ? rawRx : 0;
+            const ry = Math.abs(rawRy) > 0.2 ? rawRy : 0;
+            if (Math.abs(rx - prevRightX) > 0.05 || Math.abs(ry - prevRightY) > 0.05) {
+              prevRightX = rx;
+              prevRightY = ry;
+              engineRef.current.sendAnalog?.('right', rx, ry);
+            }
+          } else {
+            if ((pad.axes[1] ?? 0) < -0.45) next.add('up');
+            if ((pad.axes[1] ?? 0) > 0.45) next.add('down');
+            if ((pad.axes[0] ?? 0) < -0.45) next.add('left');
+            if ((pad.axes[0] ?? 0) > 0.45) next.add('right');
+          }
+
+          for (const btn of next) {
+            if (!prevPadState.has(btn)) engineRef.current.pressDown(btn);
+          }
+          for (const btn of prevPadState) {
+            if (!next.has(btn)) engineRef.current.pressUp(btn);
+          }
+          prevPadState.clear();
+          next.forEach((btn) => prevPadState.add(btn));
+        }
+      }
+      rafId = requestAnimationFrame(pollGamepad);
+    };
+
+    rafId = requestAnimationFrame(pollGamepad);
+    return () => cancelAnimationFrame(rafId);
+  }, [menuOpen, editMode, exitConfirmOpen, rom.consoleId]);
+
+  const handleApplyIdealFit = useCallback(() => {
+    const ideal = computeIdealLayout(
+      rom.consoleId,
+      orientation,
+      viewport.width,
+      viewport.height
+    );
+    setLayout(ideal);
+    void clearSavedLayout(rom.consoleId, orientation);
+    triggerHaptic(settings.hapticsEnabled, [10, 24, 14]);
+    playUiTone(settings.soundEffectsEnabled, 'fit');
+    onNotify(t.toasts.idealFitApplied);
+  }, [
+    rom.consoleId,
+    orientation,
+    viewport.width,
+    viewport.height,
+    settings.hapticsEnabled,
+    settings.soundEffectsEnabled,
+    onNotify,
+    t,
+  ]);
+
+  const startGroupDrag = (
+    groupId: ControlGroupId,
+    e: ReactPointerEvent<HTMLDivElement>
+  ) => {
+    if (!editMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedGroup(groupId);
+    setDraggingGroup(groupId);
+
+    const deck = deckRef.current;
+    if (!deck) return;
+    const deckRect = deck.getBoundingClientRect();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+
+    const move = (ev: PointerEvent) => {
+      const rawX = ((ev.clientX - deckRect.left) / deckRect.width) * 100;
+      const rawY = ((ev.clientY - deckRect.top) / deckRect.height) * 100;
+      const clampedX = Math.max(8, Math.min(92, rawX));
+      const clampedY = Math.max(8, Math.min(92, rawY));
+      setLayout((prev) => ({
+        ...prev,
+        groups: {
+          ...prev.groups,
+          [groupId]: {
+            ...prev.groups[groupId],
+            x: Math.round(clampedX * 10) / 10,
+            y: Math.round(clampedY * 10) / 10,
+          },
+        },
+      }));
+    };
+
+    const up = () => {
+      setDraggingGroup(null);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  // Déplacement libre de la petite fenêtre d'édition à l'écran
+  const startEditPanelDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const chassis = chassisRef.current;
+    const panel = editPanelRef.current;
+    if (!chassis || !panel) return;
+
+    const chassisRect = chassis.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    const offsetX = e.clientX - panelRect.left;
+    const offsetY = e.clientY - panelRect.top;
+
+    setMovingEditPanel(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    const move = (ev: PointerEvent) => {
+      const nextX = ev.clientX - chassisRect.left - offsetX;
+      const nextY = ev.clientY - chassisRect.top - offsetY;
+      const maxX = Math.max(8, chassisRect.width - panelRect.width - 8);
+      const maxY = Math.max(12, chassisRect.height - panelRect.height - 8);
+      setEditPanelPos({
+        x: Math.round(Math.max(8, Math.min(maxX, nextX))),
+        y: Math.round(Math.max(12, Math.min(maxY, nextY))),
+      });
+    };
+
+    const up = () => {
+      setMovingEditPanel(false);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  const finishEditMode = async () => {
+    await saveCustomLayout(rom.consoleId, orientation, layout);
+    setEditMode(false);
+    setEditPanelPos(null);
+    playUiTone(settings.soundEffectsEnabled, 'save');
+    onNotify(t.toasts.layoutSaved);
+  };
+
+  const handleCreateSaveState = useCallback(
+    async (customLabel?: string): Promise<boolean> => {
+      const engine = engineRef.current;
+      if (!engine?.active) return false;
+      try {
+        const now = Date.now();
+        const stateId = `st-${now}`;
+        const manualCount = saveStates.filter((s) => !s.isAuto).length;
+        if (engine.saveStateNative) {
+          const { nativePath, thumbnailDataUrl } = await engine.saveStateNative(
+            rom.id,
+            stateId
+          );
+          const entry: SaveStateEntry = {
+            id: stateId,
+            romId: rom.id,
+            slot: manualCount + 1,
+            label: customLabel ?? t.toasts.snapshotLabel(manualCount + 1),
+            createdAt: now,
+            nativePath,
+            thumbnailDataUrl,
+          };
+          await putSaveStateMetadataOnly(entry);
+        } else {
+          const { stateBlob, thumbnailDataUrl } = await engine.saveState();
+          const entry: SaveStateEntry = {
+            id: stateId,
+            romId: rom.id,
+            slot: manualCount + 1,
+            label: customLabel ?? t.toasts.snapshotLabel(manualCount + 1),
+            createdAt: now,
+            stateBlob,
+            thumbnailDataUrl,
+          };
+          await putSaveState(entry);
+        }
+        lastQuickSaveAtRef.current = now;
+        await persistProgress();
+        await refreshSaveStates();
+        playUiTone(settings.soundEffectsEnabled, 'save');
+        onNotify(t.toasts.quickSaveCreated);
+        return true;
+      } catch (err) {
+        console.error('[SéROM] Erreur sauvegarde rapide :', err);
+        const detail =
+          err instanceof Error && err.message
+            ? ` (${err.message})`
+            : '';
+        onNotify(t.toasts.quickSaveFailed(detail), 4200);
+        return false;
+      }
+    },
+    [
+      rom.id,
+      saveStates,
+      persistProgress,
+      refreshSaveStates,
+      settings.soundEffectsEnabled,
+      onNotify,
+      t,
+    ]
+  );
+
+  const handleLoadSaveState = async (entry: SaveStateEntry) => {
+    const engine = engineRef.current;
+    if (!engine?.active) return;
+    try {
+      if (engine.loadStateNative) {
+        await engine.loadStateNative(rom.id, entry.id);
+      } else {
+        const stateBlob = await loadSaveStateBlob(entry);
+        await engine.loadState(stateBlob);
+      }
+      playUiTone(settings.soundEffectsEnabled, 'inject');
+      onNotify(t.toasts.stateLoaded);
+    } catch {
+      onNotify(t.toasts.stateLoadFailed);
+    }
+  };
+
+  const handleDeleteSaveState = async (id: string) => {
+    await deleteSaveState(id);
+    await refreshSaveStates();
+    onNotify(t.toasts.stateDeleted);
+  };
+
+  const handleExportSram = async () => {
+    await persistProgress();
+    const sram = await getSram(rom.id);
+    if (!sram) {
+      onNotify(t.toasts.sramNoneInGame);
+      return;
+    }
+    const baseName = rom.fileName.replace(
+      /\.(gb|gbc|gba|nds|nes|sfc|smc|md|gen|smd|gg|z64|n64|v64)$/i,
+      ''
+    );
+    await exportBinaryFile(
+      sram,
+      `${baseName}.sav`,
+      'application/octet-stream',
+      t.toasts.sramShareTitle
+    );
+    onNotify(
+      isNativeAndroid() ? t.toasts.sramReadyToShare : t.toasts.sramExported
+    );
+  };
+
+  const handleImportSramInGame = async (file: File) => {
+    const normalized = await normalizeImportedSram(file);
+    await saveSram(rom.id, normalized);
+    setReloadNonce((n) => n + 1);
+    onNotify(t.toasts.sramImportedRestarting);
+  };
+
+  const handleChangeShell = (themeId: ShellThemeId) => {
+    setShellTheme(themeId);
+    void savePreferredShell(rom.id, themeId);
+    onRomUpdated({ ...rom, preferredShell: themeId });
+  };
+
+  const handleChangeFilter = (filter: ScreenFilter) => {
+    setScreenFilter(filter);
+    onUpdateSettings({ screenFilter: filter });
+  };
+
+  const handleToggleMute = () => {
+    const engine = engineRef.current;
+    if (!engine?.active) return;
+    const nextMuted = engine.toggleMute();
+    setMuted(nextMuted);
+    onUpdateSettings({ volume: nextMuted ? 0 : 0.85 });
+    onNotify(nextMuted ? t.toasts.soundMuted : t.toasts.soundUnmuted);
+  };
+
+  const performExit = useCallback(
+    async (withAutoSave = true) => {
+      if (exitingRef.current) return;
+      exitingRef.current = true;
+      setMenuOpen(false);
+      setExitConfirmOpen(false);
+      try {
+        if (withAutoSave && settings.autoSaveEnabled && status === 'running') {
+          await Promise.race([
+            saveAutoState(),
+            new Promise<boolean>((resolve) =>
+              window.setTimeout(() => resolve(false), isNativePlayer ? 1500 : 2000)
+            ),
+          ]);
+        }
+        await Promise.race([
+          persistProgress(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 800)),
+        ]);
+      } catch {
+        // Ne jamais empêcher le retour vers la collection
+      }
+      if (historyGuardRef.current) {
+        historyGuardRef.current = false;
+        try {
+          window.history.back();
+        } catch {
+          // Ignorer
+        }
+      }
+      onExit();
+    },
+    [
+      persistProgress,
+      saveAutoState,
+      settings.autoSaveEnabled,
+      status,
+      isNativePlayer,
+      onExit,
+    ]
+  );
+
+  const requestExitGame = useCallback(() => {
+    setMenuOpen(false);
+    const recentSave =
+      lastQuickSaveAtRef.current !== null &&
+      Date.now() - lastQuickSaveAtRef.current < 20_000;
+
+    if (status !== 'running' || settings.autoSaveEnabled || recentSave) {
+      void performExit(true);
+      return;
+    }
+    setExitConfirmOpen(true);
+  }, [status, settings.autoSaveEnabled, performExit]);
+
+  const handleSaveAndExit = async () => {
+    if (savingBeforeExit) return;
+    setSavingBeforeExit(true);
+    try {
+      await handleCreateSaveState(t.toasts.lastExitStateLabel);
+    } finally {
+      setSavingBeforeExit(false);
+    }
+    await performExit(false);
+  };
+
+  // Interception du bouton Retour matériel Android natif (Capacitor)
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    return subscribeAndroidBackButton(() => {
+      if (exitingRef.current) return;
+      if (exitConfirmOpen) {
+        setExitConfirmOpen(false);
+        return;
+      }
+      if (editMode) {
+        setEditMode(false);
+        return;
+      }
+      if (menuOpen) {
+        setMenuOpen(false);
+        return;
+      }
+      requestExitGame();
+    });
+  }, [editMode, menuOpen, exitConfirmOpen, requestExitGame]);
+
+  // Interception du geste Retour navigateur (popstate) et de la fermeture d'onglet (beforeunload)
+  useEffect(() => {
+    if (isNativeAndroid()) return;
+    if (!historyGuardRef.current) {
+      try {
+        window.history.pushState({ seromPlayer: true }, '');
+        historyGuardRef.current = true;
+      } catch {
+        // Ignorer si bloqué
+      }
+    }
+
+    const onPopState = () => {
+      if (exitingRef.current) return;
+      try {
+        window.history.pushState({ seromPlayer: true }, '');
+      } catch {
+        // Ignorer
+      }
+      if (exitConfirmOpen) {
+        setExitConfirmOpen(false);
+        return;
+      }
+      if (editMode) {
+        setEditMode(false);
+        return;
+      }
+      if (menuOpen) {
+        setMenuOpen(false);
+        return;
+      }
+      requestExitGame();
+    };
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (exitingRef.current || status !== 'running') return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [editMode, menuOpen, exitConfirmOpen, status, requestExitGame]);
+
+  const activeTheme = getShellTheme(shellTheme);
+  const isPortrait = orientation === 'portrait';
+  const isDsLandscapeBoth = isDs && !isPortrait && dsScreenMode === 'both';
+  const isDsLandscapeSingle = isDs && !isPortrait && dsScreenMode !== 'both';
+  const currentGroupTransform = layout.groups[selectedGroup];
+
+  const clampedZoom = Math.max(
+    SCREEN_ZOOM_MIN,
+    Math.min(SCREEN_ZOOM_MAX, layout.screenRatio)
+  );
+  const zoomFactor = clampedZoom / 100;
+  const scalePercent = toSliderPercent(
+    currentGroupTransform.scale,
+    SCALE_MIN,
+    SCALE_MAX
+  );
+  const screenPercent = toSliderPercent(
+    clampedZoom,
+    SCREEN_ZOOM_MIN,
+    SCREEN_ZOOM_MAX
+  );
+
+  // Calcul exact des dimensions en pixels du ou des écrans de jeu :
+  // - Remplit au maximum l'espace utile (bord à bord façon Delta)
+  // - Zéro bande noire vide autour du jeu quel que soit le zoom
+  const screenMetrics = useMemo(() => {
+    const sw = Math.max(240, stageSize.width);
+    const sh = Math.max(240, stageSize.height);
+
+    if (isDs) {
+      if (dsScreenMode === 'both') {
+        if (isPortrait) {
+          const availW = Math.max(160, sw - 16);
+          const minDeckReserve = sh < 620 ? 195 : 225;
+          const maxTotalH = Math.max(
+            180,
+            Math.min(sh * 0.65, sh - minDeckReserve)
+          );
+          const maxPaneH = (maxTotalH - DS_SCREEN_GAP) / 2;
+          const baseW = Math.min(availW, maxPaneH * DS_SINGLE_ASPECT);
+          const baseH = baseW / DS_SINGLE_ASPECT;
+          const paneW = Math.max(96, Math.round(baseW * zoomFactor));
+          const paneH = Math.max(72, Math.round(baseH * zoomFactor));
+          return {
+            paneW,
+            paneH,
+            totalW: paneW,
+            totalH: paneH * 2 + DS_SCREEN_GAP,
+          };
+        }
+
+        // DS Horizontal 2 écrans côte à côte (haut à gauche, tactile à droite)
+        const availW = Math.max(240, sw * 0.84);
+        const availH = Math.max(120, sh * 0.6);
+        const baseW = Math.min(
+          (availW - DS_SCREEN_GAP) / 2,
+          availH * DS_SINGLE_ASPECT
+        );
+        const baseH = baseW / DS_SINGLE_ASPECT;
+        const paneW = Math.max(96, Math.round(baseW * zoomFactor));
+        const paneH = Math.max(72, Math.round(baseH * zoomFactor));
+        return {
+          paneW,
+          paneH,
+          totalW: paneW * 2 + DS_SCREEN_GAP,
+          totalH: paneH,
+        };
+      }
+
+      // DS écran unique (Haut ou Bas en grand format 4:3)
+      const availW = isPortrait
+        ? Math.max(160, sw - 16)
+        : Math.max(180, sw * 0.64);
+      const availH = isPortrait
+        ? Math.max(150, Math.min(sh * 0.56, sh - 220))
+        : Math.max(140, sh * 0.84);
+      const baseW = Math.min(availW, availH * DS_SINGLE_ASPECT);
+      const baseH = baseW / DS_SINGLE_ASPECT;
+      const paneW = Math.max(120, Math.round(baseW * zoomFactor));
+      const paneH = Math.max(90, Math.round(baseH * zoomFactor));
+      return { paneW, paneH, totalW: paneW, totalH: paneH };
+    }
+
+    // N64 : écran 4:3 bord à bord façon Delta (plein cadre en paysage avec ailes dédiées,
+    // deck généreux en portrait pour accueillir Stick + Croix et Z/B/A + C sans chevauchement)
+    if (rom.consoleId === 'n64') {
+      const aspect = isPortrait ? spec.aspectRatio : spec.landscapeAspectRatio;
+      const padX = isPortrait ? 12 : 10;
+      const padY = isPortrait ? 20 : 10;
+
+      const availW = isPortrait
+        ? Math.max(180, sw - padX)
+        : Math.max(200, sw * 0.62 - padX);
+      const availH = isPortrait
+        ? Math.max(150, Math.min(sh * 0.44, sh - 340) - padY)
+        : Math.max(160, sh * 0.94 - padY);
+
+      const baseW = Math.min(availW, availH * aspect);
+      const baseH = baseW / aspect;
+      const paneW = Math.max(120, Math.round(baseW * zoomFactor));
+      const paneH = Math.max(90, Math.round(baseH * zoomFactor));
+      return { paneW, paneH, totalW: paneW, totalH: paneH };
+    }
+
+    // Toutes les autres consoles (GB, GBC, GBA, NES, SNES, Mega Drive, Game Gear)
+    const aspect = isPortrait ? spec.aspectRatio : spec.landscapeAspectRatio;
+    const padX = isPortrait ? 18 : 14;
+    const padY = isPortrait ? 28 : 14;
+
+    const availW = isPortrait
+      ? Math.max(150, sw - 14 - padX)
+      : Math.max(160, sw * 0.58 - padX);
+    const availH = isPortrait
+      ? Math.max(140, Math.min(sh * 0.54, sh - 235) - padY)
+      : Math.max(130, sh * 0.78 - padY);
+
+    const baseW = Math.min(availW, availH * aspect);
+    const baseH = baseW / aspect;
+    const paneW = Math.max(120, Math.round(baseW * zoomFactor));
+    const paneH = Math.max(90, Math.round(baseH * zoomFactor));
+    return { paneW, paneH, totalW: paneW, totalH: paneH };
+  }, [stageSize.width, stageSize.height, isDs, dsScreenMode, isPortrait, spec, zoomFactor]);
+
+  const getEffectiveGroupTransform = (groupId: ControlGroupId) => {
+    const t = layout.groups[groupId];
+    // En DS horizontal écran unique (Haut/Bas), si les contrôles sont encore sur
+    // le preset côte à côte (L/R en bas), on les replace proprement sur les flancs
+    if (isDsLandscapeSingle && layout.groups.shoulders.y > 50) {
+      if (groupId === 'shoulders') return { ...t, y: 11 };
+      if (groupId === 'dpad') return { ...t, y: 56 };
+      if (groupId === 'ab') return { ...t, y: 56 };
+      if (groupId === 'system') return { ...t, y: 91 };
+    }
+    return t;
+  };
+
+  const renderAnchor = (
+    groupId: ControlGroupId,
+    content: React.ReactNode
+  ) => {
+    const t = getEffectiveGroupTransform(groupId);
+    const isSelected = editMode && selectedGroup === groupId;
+    return (
+      <div
+        className={`control-group-anchor ${editMode ? 'is-edit-mode' : ''} ${
+          isSelected ? 'is-edit-selected' : ''
+        } ${draggingGroup === groupId ? 'is-dragging' : ''}`}
+        style={
+          {
+            left: `${t.x}%`,
+            top: `${t.y}%`,
+            '--ctrl-scale': t.scale,
+          } as CSSProperties
+        }
+        onPointerDown={(e) => startGroupDrag(groupId, e)}
+      >
+        {editMode && (
+          <span className="edit-group-caption">{groupLabels[groupId]}</span>
+        )}
+        {content}
+      </div>
+    );
+  };
+
+  const renderStatusOverlay = () => {
+    if (status === 'loading') {
+      return (
+        <div className="screen-status-overlay">
+          <SeromFlaskLoader size={68} />
+          <span style={{ fontSize: '0.875rem', fontWeight: 600 }}>
+            {t.player.loadingCore(spec.shortName)}
+          </span>
+        </div>
+      );
+    }
+
+    if (status === 'error') {
+      return (
+        <div className="screen-status-overlay">
+          <strong style={{ fontSize: '0.95rem' }}>{t.player.launchFailed}</strong>
+          <p style={{ fontSize: '0.8125rem', opacity: 0.85 }}>{errorMessage}</p>
+          {isDs && (
+            <p style={{ fontSize: '0.78rem', opacity: 0.72 }}>
+              {t.player.dsBiosHint}
+            </p>
+          )}
+          <button
+            type="button"
+            className="btn-primary"
+            style={{ minHeight: '36px', fontSize: '0.8125rem' }}
+            onClick={() => setReloadNonce((n) => n + 1)}
+          >
+            {t.common.retry}
+          </button>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  const isNativePlayingNow = isNativePlayer && status === 'running';
+
+  return (
+    <div className={`player-viewport ${isNativePlayingNow ? 'is-native-playing' : ''}`}>
+      {/* Canvas source WebGL caché pour melonDS WebAssembly (non utilisé sur Android natif) */}
+      {isDs && !isNativePlayer && (
+        <canvas
+          ref={canvasRef}
+          className="ds-source-canvas"
+          width={spec.nativeWidth * 3}
+          height={spec.nativeHeight * 3}
+        />
+      )}
+
+      <div
+        ref={chassisRef}
+        className={`console-chassis console-model-${rom.consoleId} ${activeTheme.cssClass} ${
+          isPortrait ? 'is-portrait' : 'is-landscape'
+        } ${isDsLandscapeBoth ? 'is-ds-side-by-side' : ''} ${
+          isNativePlayingNow ? 'is-native-playing' : ''
+        }`}
+        style={
+          {
+            '--ds-screen-width': `${screenMetrics.paneW}px`,
+            '--ds-pair-width': `${screenMetrics.totalW}px`,
+          } as CSSProperties
+        }
+      >
+        {/* Indicateur flottant minimal quand la pause manuelle est active */}
+        {userPaused && !editMode && !menuOpen && (
+          <button
+            type="button"
+            className="floating-pause-badge"
+            onClick={handleTogglePause}
+            aria-label={t.inGameMenu.resumeGame}
+            title={t.player.pausedBadgeTitle}
+          >
+            <Play size={12} fill="currentColor" />
+            <span>{t.player.pausedBadge}</span>
+          </button>
+        )}
+
+        {/* Indicateur flottant minimal uniquement quand l'avance rapide est active (0 px perdu) */}
+        {fastForward && !editMode && !menuOpen && (
+          <button
+            type="button"
+            className="floating-ff-badge"
+            onClick={handleToggleFastForward}
+            aria-label={t.player.disableFastForwardAria(
+              settings.fastForwardSpeed
+            )}
+            title={t.player.disableFastForwardTitle}
+          >
+            <FastForward size={13} />
+            <span className="tabular-nums">×{settings.fastForwardSpeed}</span>
+          </button>
+        )}
+
+        {/* Barre flottante du Mode Édition libre (déplaçable & transparente) */}
+        {editMode && (
+          <div
+            ref={editPanelRef}
+            className={`edit-toolbar ${editPanelGhost ? 'is-ghost' : ''} ${
+              draggingGroup ? 'is-dragging-control' : ''
+            } ${movingEditPanel ? 'is-moving' : ''}`}
+            style={
+              editPanelPos
+                ? { left: `${editPanelPos.x}px`, top: `${editPanelPos.y}px` }
+                : { left: '50%', top: '14px', transform: 'translateX(-50%)' }
+            }
+            role="region"
+            aria-label={t.player.editorAria}
+          >
+            <div className="edit-toolbar-top">
+              <div
+                className="edit-drag-handle"
+                onPointerDown={startEditPanelDrag}
+                title={t.player.editorDragTitle}
+              >
+                <GripHorizontal size={16} />
+                <span className="edit-toolbar-title">
+                  {groupLabels[selectedGroup]}
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  type="button"
+                  className={`edit-mini-btn ${editPanelGhost ? 'is-active' : ''}`}
+                  onClick={() => setEditPanelGhost((prev) => !prev)}
+                  aria-pressed={editPanelGhost}
+                  aria-label={
+                    editPanelGhost
+                      ? t.player.editorShowPanel
+                      : t.player.editorHidePanel
+                  }
+                  title={
+                    editPanelGhost
+                      ? t.player.editorNormalOpacity
+                      : t.player.editorTransparentMode
+                  }
+                >
+                  {editPanelGhost ? <Eye size={14} /> : <EyeOff size={14} />}
+                </button>
+                <button
+                  type="button"
+                  className="edit-mini-btn"
+                  onClick={handleApplyIdealFit}
+                  aria-label={t.player.editorResetIdeal}
+                  title={t.player.editorResetIdeal}
+                >
+                  <RotateCcw size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{
+                    minHeight: '30px',
+                    padding: '4px 12px',
+                    fontSize: '0.8125rem',
+                  }}
+                  onClick={() => void finishEditMode()}
+                >
+                  {t.common.done}
+                </button>
+              </div>
+            </div>
+
+            <div className="edit-toolbar-controls">
+              <label className="edit-slider-group">
+                <span>{t.player.editorButtonSize}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={scalePercent}
+                  onChange={(e) => {
+                    const nextScale =
+                      Math.round(
+                        fromSliderPercent(
+                          Number(e.target.value),
+                          SCALE_MIN,
+                          SCALE_MAX
+                        ) * 100
+                      ) / 100;
+                    setLayout((prev) => ({
+                      ...prev,
+                      groups: {
+                        ...prev.groups,
+                        [selectedGroup]: {
+                          ...prev.groups[selectedGroup],
+                          scale: nextScale,
+                        },
+                      },
+                    }));
+                  }}
+                />
+                <span className="tabular-nums">{scalePercent} %</span>
+              </label>
+
+              <label className="edit-slider-group">
+                <span>{t.player.editorScreenSize}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={screenPercent}
+                  onChange={(e) => {
+                    const nextZoom = Math.round(
+                      fromSliderPercent(
+                        Number(e.target.value),
+                        SCREEN_ZOOM_MIN,
+                        SCREEN_ZOOM_MAX
+                      )
+                    );
+                    setLayout((prev) => ({
+                      ...prev,
+                      screenRatio: nextZoom,
+                    }));
+                  }}
+                />
+                <span className="tabular-nums">{screenPercent} %</span>
+              </label>
+            </div>
+          </div>
+        )}
+
+        {/* Scène console : Écran bord à bord + Zone contrôles dédiée */}
+        <div ref={stageRef} className="shell-stage">
+          <div className="screen-section">
+            {isDs ? (
+              /* Affichage DS dédié façon Delta : bord à bord empilé (portrait) ou côte à côte (horizontal) */
+              <div
+                ref={nativeViewportRef}
+                className={`ds-screens-shell filter-${screenFilter} ${
+                  isDsLandscapeBoth ? 'is-side-by-side' : 'is-stacked'
+                }`}
+              >
+                {dsScreenMode !== 'bottom' && (
+                  <div
+                    className="ds-screen-pane ds-screen-pane-top"
+                    style={{
+                      width: `${screenMetrics.paneW}px`,
+                      height: `${screenMetrics.paneH}px`,
+                    }}
+                  >
+                    <canvas
+                      ref={dsTopCanvasRef}
+                      className="emulator-canvas"
+                      width={256 * 3}
+                      height={192 * 3}
+                    />
+                    {screenFilter === 'lcd' && (
+                      <div className="screen-lcd-grid" aria-hidden="true" />
+                    )}
+                    <div className="screen-glass-sheen" aria-hidden="true" />
+                    {dsScreenMode === 'top' && renderStatusOverlay()}
+                  </div>
+                )}
+
+                {dsScreenMode !== 'top' && (
+                  <div
+                    ref={dsBottomPaneRef}
+                    className="ds-screen-pane ds-screen-pane-bottom is-touch-enabled"
+                    style={{
+                      width: `${screenMetrics.paneW}px`,
+                      height: `${screenMetrics.paneH}px`,
+                    }}
+                  >
+                    <canvas
+                      ref={dsBottomCanvasRef}
+                      className="emulator-canvas"
+                      width={256 * 3}
+                      height={192 * 3}
+                    />
+
+                    <div
+                      className="ds-touch-surface"
+                      onPointerDown={handleDsPointerDown}
+                      onPointerMove={handleDsPointerMove}
+                      onPointerUp={handleDsPointerUp}
+                      onPointerCancel={handleDsPointerUp}
+                      onContextMenu={(e) => e.preventDefault()}
+                    />
+
+                    {stylusDot && (
+                      <span
+                        className="ds-stylus-dot"
+                        style={{
+                          left: `${stylusDot.x}px`,
+                          top: `${stylusDot.y}px`,
+                        }}
+                        aria-hidden="true"
+                      />
+                    )}
+
+                    {screenFilter === 'lcd' && (
+                      <div className="screen-lcd-grid" aria-hidden="true" />
+                    )}
+                    <div className="screen-glass-sheen" aria-hidden="true" />
+                    {dsScreenMode === 'bottom' && renderStatusOverlay()}
+                  </div>
+                )}
+
+                {dsScreenMode === 'both' &&
+                  status !== 'running' &&
+                  renderStatusOverlay()}
+              </div>
+            ) : (
+              /* Bezel ajusté au pixel autour du jeu pour les 7 autres consoles (zéro bande noire) */
+              <div ref={bezelRef} className="screen-bezel">
+                {(rom.consoleId === 'gb' ||
+                  rom.consoleId === 'nes' ||
+                  rom.consoleId === 'md') &&
+                  isPortrait && (
+                    <div className="gb-bezel-stripes" aria-hidden="true">
+                      <div className="gb-bezel-stripe-lines">
+                        <span />
+                        <span />
+                      </div>
+                      <span className="gb-bezel-stripe-text">
+                        {rom.consoleId === 'gb'
+                          ? lang === 'en'
+                            ? '8-BIT MATRIX'
+                            : 'MATRICE 8-BIT'
+                          : rom.consoleId === 'nes'
+                            ? lang === 'en'
+                              ? '8-BIT SYSTEM'
+                              : 'SYSTÈME 8-BIT'
+                            : 'MEGA 16-BIT'}
+                      </span>
+                      <div className="gb-bezel-stripe-lines">
+                        <span />
+                        <span />
+                      </div>
+                    </div>
+                  )}
+
+                {rom.consoleId === 'gg' && isPortrait && (
+                  <div className="gg-tricolor-bars" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                )}
+
+                <span
+                  className={`bezel-led ${
+                    status === 'running'
+                      ? fastForward
+                        ? 'is-fast'
+                        : 'is-running'
+                      : ''
+                  }`}
+                  aria-hidden="true"
+                />
+
+                <div
+                  ref={nativeViewportRef}
+                  className={`screen-viewport-box filter-${screenFilter}`}
+                  style={{
+                    width: `${screenMetrics.paneW}px`,
+                    height: `${screenMetrics.paneH}px`,
+                  }}
+                >
+                  <canvas
+                    ref={canvasRef}
+                    className="emulator-canvas"
+                    width={
+                      spec.nativeWidth *
+                      (rom.consoleId === 'snes' ||
+                      rom.consoleId === 'md' ||
+                      rom.consoleId === 'n64'
+                        ? 3
+                        : 4)
+                    }
+                    height={
+                      spec.nativeHeight *
+                      (rom.consoleId === 'snes' ||
+                      rom.consoleId === 'md' ||
+                      rom.consoleId === 'n64'
+                        ? 3
+                        : 4)
+                    }
+                  />
+
+                  {screenFilter === 'lcd' && (
+                    <div className="screen-lcd-grid" aria-hidden="true" />
+                  )}
+                  <div className="screen-glass-sheen" aria-hidden="true" />
+                  {renderStatusOverlay()}
+                </div>
+
+                {isPortrait && (
+                  <span className="bezel-footer-stamp">
+                    {t.consoles[rom.consoleId].bezelCaption}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div ref={deckRef} className="controls-deck">
+            {spec.hasShoulders &&
+              renderAnchor(
+                'shoulders',
+                <ShoulderCluster
+                  disabled={editMode || menuOpen}
+                  onButtonChange={handleButtonChange}
+                  onPressPulse={handleTouchPulse}
+                />
+              )}
+
+            {renderAnchor(
+              'dpad',
+              rom.consoleId === 'n64' ? (
+                <div className="n64-left-stack">
+                  <AnalogStickControl
+                    disabled={editMode || menuOpen}
+                    onAnalogChange={handleLeftStickChange}
+                    onEngagePulse={handleTouchPulse}
+                  />
+                  <div className="n64-dpad-wrap">
+                    <DPadControl
+                      disabled={editMode || menuOpen}
+                      onButtonChange={handleButtonChange}
+                      onDirectionPulse={handleTouchPulse}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <DPadControl
+                  disabled={editMode || menuOpen}
+                  onButtonChange={handleButtonChange}
+                  onDirectionPulse={handleTouchPulse}
+                />
+              )
+            )}
+
+            {renderAnchor(
+              'ab',
+              <FaceButtonsCluster
+                layout={activeFaceLayout}
+                consoleId={rom.consoleId}
+                disabled={editMode || menuOpen}
+                onButtonChange={handleButtonChange}
+                onAnalogChange={handleAnalogChange}
+                onPressPulse={handleTouchPulse}
+              />
+            )}
+
+            {renderAnchor(
+              'system',
+              <SystemCluster
+                systemLayout={spec.systemLayout}
+                disabled={editMode || menuOpen}
+                onButtonChange={handleButtonChange}
+                onPressPulse={handleTouchPulse}
+                onOpenMenu={() => setMenuOpen(true)}
+              />
+            )}
+
+            {/* Haut-parleur discret spécifique aux modèles classiques */}
+            {(rom.consoleId === 'gb' || rom.consoleId === 'md') && (
+              <div className="speaker-gb-slots" aria-hidden="true">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <span key={idx} />
+                ))}
+              </div>
+            )}
+
+            {(rom.consoleId === 'gbc' || rom.consoleId === 'gg') && (
+              <div className="speaker-gbc-dots" aria-hidden="true">
+                {Array.from({ length: 15 }).map((_, idx) => (
+                  <span key={idx} />
+                ))}
+              </div>
+            )}
+
+            {rom.consoleId === 'gba' && (
+              <div className="speaker-gba-center" aria-hidden="true">
+                {Array.from({ length: 16 }).map((_, idx) => (
+                  <span key={idx} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <InGameMenuDialog
+        open={menuOpen}
+        gameTitle={rom.title}
+        consoleId={rom.consoleId}
+        shellTheme={shellTheme}
+        screenFilter={screenFilter}
+        hapticsEnabled={settings.hapticsEnabled}
+        soundEffectsEnabled={settings.soundEffectsEnabled}
+        autoSaveEnabled={settings.autoSaveEnabled}
+        dsScreenMode={dsScreenMode}
+        megaDrivePadMode={megaDrivePadMode}
+        n64RenderMode={n64RenderMode}
+        orientation={orientation}
+        canFullscreen={canFullscreen}
+        isFullscreen={isFullscreen}
+        fastForward={fastForward}
+        fastForwardSpeed={settings.fastForwardSpeed}
+        muted={muted}
+        paused={userPaused}
+        saveStates={saveStates}
+        onClose={() => setMenuOpen(false)}
+        onTogglePause={handleTogglePause}
+        onCreateSaveState={async () => {
+          await handleCreateSaveState();
+        }}
+        onLoadSaveState={handleLoadSaveState}
+        onDeleteSaveState={handleDeleteSaveState}
+        onChangeShell={handleChangeShell}
+        onChangeFilter={handleChangeFilter}
+        onToggleHaptics={() =>
+          onUpdateSettings({ hapticsEnabled: !settings.hapticsEnabled })
+        }
+        onToggleSoundEffects={() =>
+          onUpdateSettings({
+            soundEffectsEnabled: !settings.soundEffectsEnabled,
+          })
+        }
+        onToggleAutoSave={() =>
+          onUpdateSettings({ autoSaveEnabled: !settings.autoSaveEnabled })
+        }
+        onChangeDsScreenMode={(mode) => {
+          setDsScreenMode(mode);
+          onNotify(dsModeToast(mode));
+        }}
+        onCycleDsScreenMode={handleCycleDsScreenMode}
+        onChangeMegaDrivePadMode={(mode) => {
+          if (mode === megaDrivePadMode) return;
+          setMegaDrivePadMode(mode);
+          void updateRomMetadata(rom.id, { megaDrivePadMode: mode });
+          onRomUpdated({ ...rom, megaDrivePadMode: mode });
+          // Sur Android (BlastEm), le changement visuel 3/6 boutons est instantané sans redémarrer la console
+          if (!isNativePlayer) {
+            setReloadNonce((n) => n + 1);
+          }
+          onNotify(
+            mode === '6btn' ? t.toasts.md6BtnEnabled : t.toasts.md3BtnEnabled
+          );
+        }}
+        onChangeN64RenderMode={(mode) => {
+          if (mode === n64RenderMode) return;
+          setN64RenderMode(mode);
+          void updateRomMetadata(rom.id, { n64RenderMode: mode });
+          onRomUpdated({ ...rom, n64RenderMode: mode });
+          setReloadNonce((n) => n + 1);
+          setMenuOpen(false);
+          onNotify(t.toasts.consoleRestarted);
+        }}
+        onToggleOrientation={handleToggleOrientation}
+        onToggleFullscreen={handleToggleFullscreen}
+        onScreenshot={handleScreenshot}
+        onToggleFastForward={handleToggleFastForward}
+        onToggleMute={handleToggleMute}
+        onApplyIdealFit={handleApplyIdealFit}
+        onEnterEditMode={() => setEditMode(true)}
+        onExportSram={handleExportSram}
+        onImportSram={handleImportSramInGame}
+        onRestart={() => {
+          engineRef.current?.restart();
+          setFastForward(false);
+          setUserPaused(false);
+          onNotify(t.toasts.consoleRestarted);
+        }}
+        onExitGame={async () => {
+          requestExitGame();
+        }}
+      />
+
+      <ModalDialog
+        open={exitConfirmOpen}
+        title={t.player.exitDialogTitle}
+        onClose={() => setExitConfirmOpen(false)}
+      >
+        <p style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)' }}>
+          {lastQuickSaveAtRef.current === null ? (
+            <>
+              <strong>{t.player.exitNoQuickSaveStrong}</strong>
+              {t.player.exitNoQuickSaveRest}
+            </>
+          ) : (
+            <>
+              {t.player.exitLastQuickSaveBefore}
+              <strong>
+                {Math.max(
+                  1,
+                  Math.round((Date.now() - lastQuickSaveAtRef.current) / 60_000)
+                )}
+              </strong>
+              {t.player.exitLastQuickSaveAfter}
+            </>
+          )}
+        </p>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={savingBeforeExit}
+            onClick={() => void handleSaveAndExit()}
+          >
+            <Save size={16} />
+            {savingBeforeExit
+              ? t.player.savingBeforeExit
+              : t.player.saveAndExit}
+          </button>
+
+          <div className="dialog-actions-grid">
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={savingBeforeExit}
+              onClick={() => setExitConfirmOpen(false)}
+            >
+              <Play size={15} />
+              {t.player.continuePlaying}
+            </button>
+            <button
+              type="button"
+              className="btn-danger"
+              disabled={savingBeforeExit}
+              onClick={() => void performExit(false)}
+            >
+              <LogOut size={15} />
+              {t.player.exitWithoutSaving}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+}

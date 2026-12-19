@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var s = localStorage.getItem('serom-color-scheme');
+        if (s === 'light' || s === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = s;
+        }
+      } catch (e) {}
+    </script>
+    <meta name="theme-color" content="#11161d" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SéROM" />
+    <meta
+      name="description"
+      content="SéROM : application Android rétro multi-consoles (9 systèmes du 8 bits au 64 bits 3D) en 60 ips natifs hors-ligne, sans pub, avec émulateur Web léger intégré."
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://serom.app/" />
+
+    <!-- Open Graph / Partage social -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SéROM" />
+    <meta property="og:url" content="https://serom.app/" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta
+      property="og:title"
+      content="SéROM — 9 consoles rétro en 60 ips natif sur Android & Web"
+    />
+    <meta
+      property="og:description"
+      content="Transformez votre téléphone Android en console rétro néo-moderne : 9 systèmes jusqu'au 64 bits 3D en 60 ips hors-ligne, 6 coques interchangeables, sans pub ni compte."
+    />
+    <meta property="og:image" content="https://serom.app/og-serom.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="SéROM — Console rétro multi-systèmes 60 ips sur Android"
+    />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="SéROM — 9 consoles rétro en 60 ips natif sur Android & Web"
+    />
+    <meta
+      name="twitter:description"
+      content="9 systèmes classiques en 60 ips hors-ligne sur Android, 6 coques néo-rétro, reprise auto et fichiers .sav. Sans pub, 100 % local."
+    />
+    <meta name="twitter:image" content="https://serom.app/og-serom.jpg" />
+
+    <!-- Données structurées Schema.org -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "SéROM",
+        "url": "https://serom.app/",
+        "image": "https://serom.app/og-serom.jpg",
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "Android, Web",
+        "description": "Application Android rétro multi-consoles hors-ligne en 60 ips natifs (9 systèmes du 8 bits au 64 bits 3D), sans publicité et 100 % locale.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "EUR"
+        }
+      }
+    </script>
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icons/serom-icon-512.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <title>SéROM — 9 consoles rétro en 60 ips natif sur Android & Web</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

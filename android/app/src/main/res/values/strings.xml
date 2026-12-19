@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SéROM</string>
+    <string name="title_activity_main">SéROM</string>
+    <string name="package_name">com.webspell.serom</string>
+    <string name="custom_url_scheme">com.webspell.serom</string>
+</resources>

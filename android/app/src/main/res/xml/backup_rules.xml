@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Sauvegarde automatique Android (API 23-30) : uniquement les fichiers .sav
+         (quelques Ko par cartouche). Les ROMs, instantanés lourds et caches WebView
+         sont exclus automatiquement afin de respecter le plafond Google One de 25 Mo. -->
+    <include domain="file" path="serom/saves" />
+</full-backup-content>

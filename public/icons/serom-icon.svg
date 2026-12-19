@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="serom-liquid" x1="256" y1="264" x2="256" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1fe6c8" />
+      <stop offset="48%" stop-color="#3ded84" />
+      <stop offset="100%" stop-color="#bff71e" />
+    </linearGradient>
+    <clipPath id="flask-inner-clip">
+      <path d="M229 144h54v60l59 138c8 19-6 40-27 40H197c-21 0-35-21-27-40l59-138v-60Z" />
+    </clipPath>
+  </defs>
+
+  <!-- Fond plastique mat rétro Labo 89 -->
+  <rect width="512" height="512" rx="112" fill="#e9e5da" />
+
+  <!-- Corps de cartouche rétro Obsidienne (avec encoche haut-droite) -->
+  <path
+    d="M142 148h206a14 14 0 0 1 14 14v6h10a12 12 0 0 1 12 12v218a16 16 0 0 1-16 16H144a16 16 0 0 1-16-16V164a16 16 0 0 1 14-16Z"
+    fill="#171e29"
+  />
+
+  <!-- Stries latérales caractéristiques des cartouches rétro -->
+  <path d="M128 184h28a6 6 0 0 1 0 12h-28v-12Z" fill="#e9e5da" />
+  <path d="M128 206h28a6 6 0 0 1 0 12h-28v-12Z" fill="#e9e5da" />
+  <path d="M356 184h28v12h-28a6 6 0 0 1 0-12Z" fill="#e9e5da" />
+  <path d="M356 206h28v12h-28a6 6 0 0 1 0-12Z" fill="#e9e5da" />
+
+  <!-- Contour crème épais de la fiole Erlenmeyer -->
+  <path
+    d="M222 140h68v64l61 142c11 26-8 54-36 54H197c-28 0-47-28-36-54l61-142v-64Z"
+    fill="#171e29"
+    stroke="#e9e5da"
+    stroke-width="18"
+    stroke-linejoin="round"
+  />
+
+  <!-- Lèvre / goulot supérieur de la fiole -->
+  <rect x="213" y="121" width="86" height="22" rx="11" fill="#171e29" />
+  <rect x="229" y="140" width="54" height="16" fill="#171e29" />
+
+  <!-- Liquide Sérum dégradé turquoise-cyan → émeraude → lime -->
+  <g clip-path="url(#flask-inner-clip)">
+    <path
+      d="M158 276c26-14 54-12 86 6s60 16 94 2l16 106H152l6-114Z"
+      fill="url(#serom-liquid)"
+    />
+    <path
+      d="M164 275c24-12 52-10 82 6s58 15 90 3"
+      stroke="#78f7df"
+      stroke-width="7"
+      stroke-linecap="round"
+      opacity="0.7"
+    />
+  </g>
+
+  <!-- Croix directionnelle rétro (D-Pad) -->
+  <path
+    d="M245 300h22a4 4 0 0 1 4 4v18h18a4 4 0 0 1 4 4v22a4 4 0 0 1-4 4h-18v18a4 4 0 0 1-4 4h-22a4 4 0 0 1-4-4v-18h-18a4 4 0 0 1-4-4v-22a4 4 0 0 1 4-4h18v-18a4 4 0 0 1 4-4Z"
+    fill="#171e29"
+  />
+
+  <!-- Deux bulles bordeaux-magenta (clin d'œil boutons A/B 1989) -->
+  <circle cx="252" cy="226" r="9.5" fill="#b81d52" />
+  <circle cx="275" cy="255" r="14" fill="#b81d52" />
+</svg>

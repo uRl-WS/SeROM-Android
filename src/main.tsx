@@ -1,0 +1,19 @@
+/**
+ * @author Thomas Perrot <thomas.perrot35@gmail.com>
+ * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @license GPL-3.0-or-later
+ */
+
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import './styles/tokens.css';
+import './styles/global.css';
+import './styles/library.css';
+import './styles/console.css';
+import { App } from './App';
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+);
