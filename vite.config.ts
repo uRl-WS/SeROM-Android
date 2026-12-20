@@ -7,6 +7,32 @@ import { VitePWA } from 'vite-plugin-pwa';
 const isAndroidBuild = process.env.VITE_TARGET === 'android';
 
 /**
+ * Remplace le module Web `archive7z.ts` (`7z-wasm`, licence LGPL + restriction unRAR
+ * incompatible GPLv3) par un stub léger dans le build Capacitor Android.
+ * Sur Android, `.zip` et `.7z` sont décompressés nativement en Kotlin via Apache Commons Compress.
+ */
+function exclude7zWasmForAndroid(): Plugin {
+  const androidStub = path.resolve(process.cwd(), 'src/utils/archive7z.android.ts');
+  return {
+    name: 'serom-exclude-7z-wasm-android',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (
+        source === './archive7z' &&
+        importer &&
+        importer.replace(/\\/g, '/').endsWith('/src/utils/romParser.ts')
+      ) {
+        return androidStub;
+      }
+      if (source === '7z-wasm' || source.startsWith('7z-wasm/')) {
+        return androidStub;
+      }
+      return null;
+    },
+  };
+}
+
+/**
  * Retire du bundle Capacitor Android les ressources strictement réservées au site
  * vitrine Cloudflare (vidéos promo MP4, image Open Graph, robots.txt, sitemap.xml).
  */
@@ -27,6 +53,7 @@ function stripWebOnlyAssetsForAndroid(): Plugin {
 
 export default defineConfig({
   plugins: [
+    ...(isAndroidBuild ? [exclude7zWasmForAndroid()] : []),
     react(),
     ...(isAndroidBuild ? [stripWebOnlyAssetsForAndroid()] : []),
     // Le Service Worker PWA est conservé à 100 % pour la version Web Cloudflare,

@@ -364,6 +364,128 @@ export interface TranslationCatalog {
   };
   consoles: Record<ConsoleId, { label: string; bezelCaption: string }>;
   shells: Record<ShellThemeId, string>;
+  v110: {
+    sortRecent: string;
+    sortAlpha: string;
+    sortMostPlayed: string;
+    sortAria: string;
+    favoritesFilterAria: string;
+    favoriteToggleAria: string;
+    addToFavorites: string;
+    removeFromFavorites: string;
+    searchToggleAria: string;
+    allConsolesSelect: (n: number) => string;
+    gamepadConnectedBadge: string;
+    emptyStepsTitle: string;
+    emptyStep1Title: string;
+    emptyStep1Desc: string;
+    emptyStep2Title: string;
+    emptyStep2Desc: string;
+    emptyStep3Title: string;
+    emptyStep3Desc: string;
+    openFaqBtn: string;
+    gameTabs: {
+      saves: string;
+      appearance: string;
+      cheats: string;
+    };
+    renameAria: string;
+    cheats: {
+      title: string;
+      subtitle: string;
+      addCodeBtn: string;
+      importChtBtn: string;
+      namePlaceholder: string;
+      codePlaceholder: string;
+      formatHint: string;
+      addSubmit: string;
+      disableAll: string;
+      emptyTitle: string;
+      emptyDesc: string;
+      safetyTip: string;
+      activeCount: (n: number) => string;
+      webNote: string;
+      importedToast: (n: number) => string;
+      importEmptyToast: string;
+      addedToast: string;
+      disabledAllToast: string;
+    };
+    settingsGroups: {
+      consoleAndControls: string;
+      systemsAndData: string;
+      helpAndAbout: string;
+    };
+    settingsNav: {
+      shellsTouch: string;
+      gamepad: string;
+      displayPlay: string;
+      consolesBios: string;
+      savesCovers: string;
+      guideFaq: string;
+      support: string;
+      licensesPrivacy: string;
+      backToSettings: string;
+      footerSummary: string;
+    };
+    minimal: {
+      badgeNew: string;
+      opacityTitle: string;
+      opacityDesc: string;
+      snapGridTitle: string;
+      snapGridDesc: string;
+      hitboxesTitle: string;
+      hitboxesDesc: string;
+      layoutNote: string;
+    };
+    gamepadScreen: {
+      connectedTitle: (n: number) => string;
+      waitingTitle: string;
+      waitingDesc: string;
+      hideTouchTitle: string;
+      hideTouchDesc: string;
+      liveTesterTitle: string;
+      liveTesterHint: string;
+      pressedLabel: string;
+    };
+    savesScreen: {
+      autoBackupTitle: string;
+      autoBackupDesc: string;
+    };
+    supportScreen: {
+      bugTitle: string;
+      bugDesc: string;
+      rateTitle: string;
+      rateDesc: string;
+      shareTitle: string;
+      shareDesc: string;
+      shareCopied: string;
+      shareText: string;
+    };
+    faq: {
+      title: string;
+      items: { q: string; a: string }[];
+    };
+    pauseMenu: {
+      toolsHeading: string;
+      consoleHeading: string;
+      cheatTile: string;
+      cheatDesc: string;
+      fastDesc: string;
+      captureDesc: string;
+      orientationTitle: string;
+      orientationToLandscape: string;
+      orientationToPortrait: string;
+      controlsDesc: string;
+      saveDesc: string;
+      loadDesc: string;
+      quitBtn: string;
+      resumeBtn: string;
+      resetLayoutTitle: string;
+      resetLayoutDesc: string;
+      confirmRestart: string;
+      confirmRestartHint: string;
+    };
+  };
   licenses: {
     android: { name: string; license: string; role: string }[];
     web: { name: string; license: string; role: string }[];
@@ -420,7 +542,9 @@ export interface TranslationCatalog {
     closingBody: string;
     closingWebLink: string;
     footerNote: string;
+    footerDisclaimer: string;
     footerPrivacy: string;
+    footerLegal: string;
     footerWebApp: string;
   };
 }
@@ -805,6 +929,160 @@ const FR: TranslationCatalog = {
     'atomic-fume': 'Fumé Translucide',
     'indigo-pop': 'Indigo Arcade',
     obsidienne: 'Obsidienne',
+    minimal: 'Minimale',
+  },
+  v110: {
+    sortRecent: 'Récents',
+    sortAlpha: 'A → Z',
+    sortMostPlayed: '+ Joués',
+    sortAria: 'Changer l’ordre de tri',
+    favoritesFilterAria: 'Filtrer par favoris',
+    favoriteToggleAria: 'Basculer en favori',
+    addToFavorites: 'Ajouter aux favoris',
+    removeFromFavorites: 'Retirer des favoris',
+    searchToggleAria: 'Rechercher un jeu',
+    allConsolesSelect: (n) => `Consoles (${n})`,
+    gamepadConnectedBadge: 'Manette',
+    emptyStepsTitle: 'Prêt à jouer en 30 secondes',
+    emptyStep1Title: 'Préparez vos fichiers',
+    emptyStep1Desc: '.gba, .nds, .z64, .sfc, .md, .zip ou .7z',
+    emptyStep2Title: 'Importez vos cartouches',
+    emptyStep2Desc: 'Touchez « + » pour ajouter un ou plusieurs jeux',
+    emptyStep3Title: 'Jouez 100 % hors-ligne',
+    emptyStep3Desc: 'Sauvegarde auto à la seconde et zéro pub',
+    openFaqBtn: 'Consulter le guide & la FAQ',
+    gameTabs: {
+      saves: 'Sauvegardes',
+      appearance: 'Apparence',
+      cheats: 'Triche',
+    },
+    renameAria: 'Renommer cette cartouche',
+    cheats: {
+      title: 'Codes de triche',
+      subtitle: 'Codes & .cht',
+      addCodeBtn: 'Saisir un code',
+      importChtBtn: 'Importer .cht',
+      namePlaceholder: 'Nom du code (ex. Vies infinies)',
+      codePlaceholder: 'Code (ex. 82024042 0063 ou une ligne par code)',
+      formatHint: 'GameShark, Action Replay, Game Genie ou multi-lignes',
+      addSubmit: 'Ajouter',
+      disableAll: 'Tout couper',
+      emptyTitle: 'Aucun code enregistré',
+      emptyDesc:
+        'Saisissez un code manuellement ou importez un fichier .cht RetroArch pour ce jeu.',
+      safetyTip:
+        'Astuce : créez un instantané avant d’activer un ou plusieurs codes.',
+      activeCount: (n) => (n > 1 ? `${n} actifs` : `${n} actif`),
+      webNote:
+        'Les codes sont enregistrés pour ce jeu et appliqués en temps réel dans le moteur natif Android.',
+      importedToast: (n) =>
+        n > 1 ? `${n} codes importés (.cht)` : '1 code importé (.cht)',
+      importEmptyToast: 'Aucun code valide trouvé dans ce fichier .cht.',
+      addedToast: 'Code de triche ajouté.',
+      disabledAllToast: 'Tous les codes de triche ont été coupés.',
+    },
+    settingsGroups: {
+      consoleAndControls: 'Console & Contrôles',
+      systemsAndData: 'Systèmes & Données',
+      helpAndAbout: 'Aide & À propos',
+    },
+    settingsNav: {
+      shellsTouch: 'Coques & Tactile',
+      gamepad: 'Manette',
+      displayPlay: 'Affichage & Jeu',
+      consolesBios: 'Consoles & BIOS',
+      savesCovers: 'Sauvegardes & Jaquettes',
+      guideFaq: 'Guide & FAQ',
+      support: 'Assistance',
+      licensesPrivacy: 'Licences & Confidentialité',
+      backToSettings: 'Réglages',
+      footerSummary: 'SéROM · 100 % hors-ligne · Zéro pub ni compte',
+    },
+    minimal: {
+      badgeNew: 'Nouveau',
+      opacityTitle: 'Opacité mode Minimale',
+      opacityDesc: 'Transparence des touches en coque Minimale plein écran',
+      snapGridTitle: 'Grille aimantée',
+      snapGridDesc: 'Aligne proprement les blocs tactiles lors de l’édition',
+      hitboxesTitle: 'Zones tactiles (hitboxes)',
+      hitboxesDesc: 'Affiche le halo de contact autour des boutons en édition',
+      layoutNote:
+        'Une disposition personnalisée (portrait et paysage) est mémorisée automatiquement par console.',
+    },
+    gamepadScreen: {
+      connectedTitle: (n) =>
+        n > 1 ? `${n} manettes connectées` : '1 manette connectée',
+      waitingTitle: 'En attente d’une manette',
+      waitingDesc:
+        'Appairez votre manette Bluetooth (Xbox, PlayStation, 8BitDo, Switch Pro, Backbone…) ou branchez-la en USB, puis appuyez sur un bouton.',
+      hideTouchTitle: 'Masquer la coque tactile',
+      hideTouchDesc:
+        'Passe automatiquement en plein écran lorsqu’une manette physique est utilisée',
+      liveTesterTitle: 'Testeur en direct',
+      liveTesterHint: 'Appuyez sur un bouton de la manette pour vérifier la détection.',
+      pressedLabel: 'Actif',
+    },
+    savesScreen: {
+      autoBackupTitle: 'Conservation & Android Auto Backup',
+      autoBackupDesc:
+        'Vos sauvegardes .sav sont liées à l’empreinte du jeu : elles sont conservées au retrait (option cochée) et sauvegardées sur votre compte Google si Android Auto Backup est actif.',
+    },
+    supportScreen: {
+      bugTitle: 'Signaler un bug',
+      bugDesc: 'Écrire à android@webspell.fr',
+      rateTitle: 'Noter SéROM sur Google Play',
+      rateDesc: 'Un avis aide énormément un projet indépendant sans pub',
+      shareTitle: 'Partager SéROM',
+      shareDesc: 'Envoyer le lien serom.app à un ami',
+      shareCopied: 'Lien serom.app copié dans le presse-papiers.',
+      shareText:
+        'Découvre SéROM, un émulateur rétro Android 9 consoles en 60 ips natifs, sans pub et 100 % local : https://serom.app',
+    },
+    faq: {
+      title: 'Questions fréquentes',
+      items: [
+        {
+          q: 'Pourquoi aucun jeu n’est inclus dans SéROM ?',
+          a: 'SéROM est un lecteur 100 % légal (BYOR). Comme un lecteur audio ne contient pas de musique, vous importez vos propres sauvegardes légales de cartouches ou des jeux indépendants gratuits (homebrews).',
+        },
+        {
+          q: 'Quels formats de fichiers sont acceptés ?',
+          a: 'Tous les formats classiques (.gb, .gbc, .gba, .nds, .nes, .sfc, .smc, .md, .gen, .smd, .gg, .z64, .n64, .v64) ainsi que les archives .zip et .7z directement sans décompression préalable.',
+        },
+        {
+          q: 'Mes sauvegardes sont-elles conservées si je retire un jeu ou désinstalle ?',
+          a: 'Oui : vos fichiers .sav et instantanés sont associés à l’empreinte unique du jeu. Si vous gardez l’option cochée lors du retrait, tout revient automatiquement au réimport. Sur Android, Android Auto Backup protège aussi vos .sav en cas de réinstallation.',
+        },
+        {
+          q: 'Comment utiliser des codes de triche ou un fichier .cht ?',
+          a: 'Ouvrez la fiche d’un jeu (•••) onglet Triche, ou la tuile Triche depuis le Menu Pause en plein jeu. Vous pouvez saisir un code manuellement (GameShark, Action Replay, Game Genie) ou importer directement un fichier .cht RetroArch.',
+        },
+        {
+          q: 'Comment brancher une manette Bluetooth ou USB ?',
+          a: 'Appairez simplement votre manette dans les réglages Bluetooth d’Android (ou branchez-la en USB-C). SéROM la détecte automatiquement dès le premier bouton pressé et peut masquer la coque tactile.',
+        },
+      ],
+    },
+    pauseMenu: {
+      toolsHeading: 'Outils de partie',
+      consoleHeading: 'Console & Contrôles',
+      cheatTile: 'Triche',
+      cheatDesc: 'Codes & .cht',
+      fastDesc: 'Accélérer le jeu',
+      captureDesc: 'Image sans touches',
+      orientationTitle: 'Orientation',
+      orientationToLandscape: 'Passer en paysage',
+      orientationToPortrait: 'Passer en portrait',
+      controlsDesc: 'Déplacer et redimensionner sur la coque',
+      saveDesc: 'Instantané',
+      loadDesc: 'Liste rapide',
+      quitBtn: 'Quitter',
+      resumeBtn: 'Reprendre',
+      resetLayoutTitle: 'Réinitialiser la disposition',
+      resetLayoutDesc: 'Proportions optimales pour cet écran',
+      confirmRestart: 'Confirmer le redémarrage',
+      confirmRestartHint: 'Confirmer',
+    },
   },
   licenses: {
     android: [
@@ -849,9 +1127,14 @@ const FR: TranslationCatalog = {
         role: 'Émulation 64 bits 3D (N64) avec GLideN64 / OpenGL ES 3',
       },
       {
-        name: 'Capacitor 8, React 19, Lucide, Apache Commons Compress',
-        license: 'MIT / ISC / Apache 2.0',
+        name: 'Capacitor 8, React 19, Lucide, Apache Commons Compress, XZ',
+        license: 'MIT / ISC / Apache 2.0 / 0BSD',
         role: 'Interface, pont Android et décompression d’archives .zip / .7z',
+      },
+      {
+        name: 'Space Grotesk & Plus Jakarta Sans',
+        license: 'SIL OFL 1.1',
+        role: 'Polices typographiques embarquées localement',
       },
     ],
     web: [
@@ -886,9 +1169,19 @@ const FR: TranslationCatalog = {
         role: 'Émulation Mega Drive & Game Gear (Web uniquement)',
       },
       {
-        name: 'React 19, Vite, Lucide, 7z-wasm',
+        name: 'React 19, Vite, Lucide',
         license: 'MIT / ISC',
-        role: 'Interface Web PWA et décompression d’archives .7z',
+        role: 'Interface Web PWA',
+      },
+      {
+        name: '7z-wasm (7-Zip)',
+        license: 'LGPL-2.1+ & unRAR',
+        role: 'Décompression d’archives .7z dans le navigateur. Conformément à la licence unRAR d’Alexander Roshal, le code unRAR ne peut pas être utilisé pour recréer l’algorithme de compression RAR ni développer un archiveur compatible RAR (WinRAR).',
+      },
+      {
+        name: 'Space Grotesk & Plus Jakarta Sans',
+        license: 'SIL OFL 1.1',
+        role: 'Polices typographiques auto-hébergées',
       },
     ],
   },
@@ -1029,11 +1322,14 @@ const FR: TranslationCatalog = {
     ],
     closingTitle: 'Prêt à lancer une cartouche dès maintenant',
     closingBody:
-      'L’application Android arrive très prochainement sur Google Play. En attendant, vous pouvez déjà tester l’interface et vos jeux 8 ou 16 bits directement dans l’émulateur en ligne.',
+      'Téléchargez gratuitement SéROM sur Google Play pour profiter des 9 consoles en 60 ips natifs hors-ligne, ou essayez l’émulateur en ligne sur vos jeux 8 et 16 bits.',
     closingWebLink: 'Ouvrir l’émulateur Web léger',
     footerNote:
       'SéROM est une application indépendante sans publicité. Aucune ROM ni aucun BIOS n’est inclus.',
+    footerDisclaimer:
+      'Nintendo 64, Nintendo DS, Mega Drive et Game Gear sont des marques déposées de leurs propriétaires respectifs. SéROM est un projet indépendant non affilié à aucun constructeur.',
     footerPrivacy: 'Politique de confidentialité',
+    footerLegal: 'Mentions légales',
     footerWebApp: 'Émulateur en ligne',
   },
 };
@@ -1128,7 +1424,7 @@ const EN: TranslationCatalog = {
         n > 1 ? 'games use the SéROM cartridge' : 'game uses the SéROM cartridge'
       }`,
     searchCoversBtn: 'Fetch',
-    defaultShellTitle: 'Default shell',
+    defaultShellTitle: 'Default skin',
     screenAndFeelTitle: 'Display & feel',
     screenFilterTitle: 'Video filter',
     screenFilterDesc: 'Console pixel rendering style',
@@ -1193,7 +1489,7 @@ const EN: TranslationCatalog = {
     fetchOfficialCover: 'Find official box art',
     myImage: 'My image',
     seromCartridge: 'SéROM cartridge',
-    shellForGame: 'Shell for this game',
+    shellForGame: 'Skin for this game',
     universalSaveTitle: 'Universal save (.sav / .srm / .dsv)',
     sramPresent: 'Cartridge save data is stored for this game.',
     sramAbsent: 'No cartridge save data recorded yet for this game.',
@@ -1211,7 +1507,7 @@ const EN: TranslationCatalog = {
     ariaLabel: (title) => `In-game menu — ${title}`,
     backToMenu: 'Back to main menu',
     statesTitle: 'Save states',
-    optionsTitle: 'Shell & Settings',
+    optionsTitle: 'Skin & Settings',
     closeMenu: 'Close menu',
     savingShort: 'Saving...',
     saveTile: 'Quick Save',
@@ -1232,7 +1528,7 @@ const EN: TranslationCatalog = {
     exitFullscreen: 'Exit fullscreen',
     fullscreen: 'Fullscreen',
     controlsAndScreen: 'Controls & Screen',
-    shellAndOptions: 'Shell & Options',
+    shellAndOptions: 'Skin & Options',
     confirmLoadTitle: 'Load this save state?',
     confirmDeleteTitle: 'Delete this save state?',
     confirmStateDate: (date, time) => `Save state from ${date} at ${time}.`,
@@ -1246,7 +1542,7 @@ const EN: TranslationCatalog = {
     emptyStatesHint:
       'No save states recorded for this game yet. Create one to resume at the exact moment.',
     loadStateAria: (label) => `Load save state ${label}`,
-    liveShellTitle: 'Live shell',
+    liveShellTitle: 'Live skin',
     dsDisplayLabel: 'DS display',
     n64RenderLabel: 'N64 3D engine (per game)',
     n64RenderAuto: 'Auto',
@@ -1256,8 +1552,8 @@ const EN: TranslationCatalog = {
     hapticsLabel: 'Haptic feedback',
     uiSoundsLabel: 'Interface sounds',
     autoSaveLabel: 'Auto-resume',
-    landscapeShell: 'Landscape shell',
-    portraitShell: 'Portrait shell',
+    landscapeShell: 'Landscape skin',
+    portraitShell: 'Portrait skin',
     idealFit: 'Ideal fit',
     cartridgeSaveTitle: 'Cartridge save (.sav / .srm / .dsv)',
     exportSram: 'Export .sav',
@@ -1266,8 +1562,8 @@ const EN: TranslationCatalog = {
     returnToLibrary: 'Back to collection',
     unmute: 'Unmute audio',
     mute: 'Mute audio',
-    switchToLandscape: 'Switch to landscape shell',
-    switchToPortrait: 'Switch to portrait shell',
+    switchToLandscape: 'Switch to landscape skin',
+    switchToPortrait: 'Switch to portrait skin',
     resumeGame: 'Resume game',
     pauseGame: 'Pause game',
   },
@@ -1343,7 +1639,7 @@ const EN: TranslationCatalog = {
     coversFound: (n) => `${n} ${n > 1 ? 'covers found' : 'cover found'}`,
     noExtraCoverFound: 'No additional artwork found',
     seromCartridgeRestored: 'SéROM cartridge restored',
-    shellAssigned: 'Shell set for this game',
+    shellAssigned: 'Skin set for this game',
     sramImported: '.sav / .srm save imported',
     sramNoneToExport: 'No save data to export for this game',
     sramShareTitle: 'Share or save cartridge backup',
@@ -1362,8 +1658,8 @@ const EN: TranslationCatalog = {
     gameResumed: 'Game resumed',
     gamePaused: 'Game paused',
     fullscreenPwaTip: 'Tip: install SéROM to your home screen for fullscreen',
-    landscapeToast: 'Landscape shell',
-    portraitToast: 'Portrait shell',
+    landscapeToast: 'Landscape skin',
+    portraitToast: 'Portrait skin',
     captureUnavailable: 'Screenshot unavailable right now',
     captureReadyToShare: 'Screenshot ready to share',
     captureFailed: 'Could not capture screenshot',
@@ -1405,6 +1701,159 @@ const EN: TranslationCatalog = {
     'atomic-fume': 'Atomic Smoke',
     'indigo-pop': 'Indigo Arcade',
     obsidienne: 'Obsidian',
+    minimal: 'Minimal',
+  },
+  v110: {
+    sortRecent: 'Recent',
+    sortAlpha: 'A → Z',
+    sortMostPlayed: 'Most played',
+    sortAria: 'Change sort order',
+    favoritesFilterAria: 'Filter by favorites',
+    favoriteToggleAria: 'Toggle favorite',
+    addToFavorites: 'Add to favorites',
+    removeFromFavorites: 'Remove from favorites',
+    searchToggleAria: 'Search games',
+    allConsolesSelect: (n) => `Consoles (${n})`,
+    gamepadConnectedBadge: 'Gamepad',
+    emptyStepsTitle: 'Ready to play in 30 seconds',
+    emptyStep1Title: 'Prepare your files',
+    emptyStep1Desc: '.gba, .nds, .z64, .sfc, .md, .zip or .7z',
+    emptyStep2Title: 'Import cartridges',
+    emptyStep2Desc: 'Tap "+" to add one or multiple games',
+    emptyStep3Title: 'Play 100% offline',
+    emptyStep3Desc: 'Auto-resume to the second and zero ads',
+    openFaqBtn: 'Open Guide & FAQ',
+    gameTabs: {
+      saves: 'Saves',
+      appearance: 'Appearance',
+      cheats: 'Cheats',
+    },
+    renameAria: 'Rename this cartridge',
+    cheats: {
+      title: 'Cheat codes',
+      subtitle: 'Codes & .cht',
+      addCodeBtn: 'Add code',
+      importChtBtn: 'Import .cht',
+      namePlaceholder: 'Code name (e.g. Infinite Lives)',
+      codePlaceholder: 'Code (e.g. 82024042 0063 or one per line)',
+      formatHint: 'GameShark, Action Replay, Game Genie or multi-line',
+      addSubmit: 'Add',
+      disableAll: 'Disable all',
+      emptyTitle: 'No cheat codes yet',
+      emptyDesc:
+        'Enter a code manually or import a RetroArch .cht file for this game.',
+      safetyTip: 'Tip: create a save state before enabling cheat codes.',
+      activeCount: (n) => (n === 1 ? '1 active' : `${n} active`),
+      webNote:
+        'Codes are saved for this game and applied live by the native Android engine.',
+      importedToast: (n) =>
+        n > 1 ? `${n} codes imported (.cht)` : '1 code imported (.cht)',
+      importEmptyToast: 'No valid codes found in this .cht file.',
+      addedToast: 'Cheat code added.',
+      disabledAllToast: 'All cheat codes disabled.',
+    },
+    settingsGroups: {
+      consoleAndControls: 'Console & Controls',
+      systemsAndData: 'Systems & Data',
+      helpAndAbout: 'Help & About',
+    },
+    settingsNav: {
+      shellsTouch: 'Skins & Touch',
+      gamepad: 'Controller',
+      displayPlay: 'Display & Gameplay',
+      consolesBios: 'Systems & BIOS',
+      savesCovers: 'Saves & Artwork',
+      guideFaq: 'Guide & FAQ',
+      support: 'Support',
+      licensesPrivacy: 'Licenses & Privacy',
+      backToSettings: 'Settings',
+      footerSummary: 'SéROM · 100% offline · Zero ads, no accounts',
+    },
+    minimal: {
+      badgeNew: 'New',
+      opacityTitle: 'Minimal skin opacity',
+      opacityDesc: 'Touch controls transparency in fullscreen Minimal mode',
+      snapGridTitle: 'Snap to grid',
+      snapGridDesc: 'Aligns touch control clusters cleanly while editing',
+      hitboxesTitle: 'Show touch hitboxes',
+      hitboxesDesc: 'Displays the active touch area around buttons while editing',
+      layoutNote:
+        'One custom portrait and landscape layout is automatically saved per console.',
+    },
+    gamepadScreen: {
+      connectedTitle: (n) =>
+        n > 1 ? `${n} controllers connected` : '1 controller connected',
+      waitingTitle: 'Waiting for a controller',
+      waitingDesc:
+        'Pair your Bluetooth controller (Xbox, PlayStation, 8BitDo, Switch Pro, Backbone…) or plug via USB, then press any button.',
+      hideTouchTitle: 'Hide touch skin',
+      hideTouchDesc:
+        'Automatically switches to clean fullscreen when a physical controller is active',
+      liveTesterTitle: 'Live tester',
+      liveTesterHint: 'Press any button on your controller to verify detection.',
+      pressedLabel: 'Active',
+    },
+    savesScreen: {
+      autoBackupTitle: 'Save persistence & Android Auto Backup',
+      autoBackupDesc:
+        'Your .sav files are linked to each game fingerprint: kept on removal when checked, and backed up via Google Android Auto Backup if enabled on your device.',
+    },
+    supportScreen: {
+      bugTitle: 'Report a bug',
+      bugDesc: 'Email android@webspell.fr',
+      rateTitle: 'Rate SéROM on Google Play',
+      rateDesc: 'Reviews help an independent ad-free project grow',
+      shareTitle: 'Share SéROM',
+      shareDesc: 'Send serom.app link to a friend',
+      shareCopied: 'serom.app link copied to clipboard.',
+      shareText:
+        'Check out SéROM, an ad-free 100% offline retro emulator for Android running 9 consoles at 60 fps: https://serom.app',
+    },
+    faq: {
+      title: 'Frequently asked questions',
+      items: [
+        {
+          q: 'Why are no games included in SéROM?',
+          a: 'SéROM is a 100% legal BYOR player. Just like a music player ships without songs, you import your own legal cartridge backups or free indie homebrews.',
+        },
+        {
+          q: 'Which file formats are supported?',
+          a: 'All standard formats (.gb, .gbc, .gba, .nds, .nes, .sfc, .smc, .md, .gen, .smd, .gg, .z64, .n64, .v64) as well as .zip and .7z archives directly without manual extraction.',
+        },
+        {
+          q: 'Will I keep my saves if I remove a game or reinstall?',
+          a: 'Yes: your .sav files and save states are matched by game fingerprint. Keep the option checked when removing a game and everything restores on re-import. Android Auto Backup also backs up .sav files automatically.',
+        },
+        {
+          q: 'How do cheat codes and .cht files work?',
+          a: 'Open any game’s menu (•••) under the Cheats tab, or tap Cheats in the In-Game Pause Menu. You can enter codes manually (GameShark, Action Replay, Game Genie) or import RetroArch .cht files.',
+        },
+        {
+          q: 'How do I connect a Bluetooth or USB controller?',
+          a: 'Pair your gamepad in Android Bluetooth settings (or plug in via USB-C). SéROM detects it automatically on the first button press and can hide on-screen touch controls.',
+        },
+      ],
+    },
+    pauseMenu: {
+      toolsHeading: 'Session tools',
+      consoleHeading: 'Console & Controls',
+      cheatTile: 'Cheats',
+      cheatDesc: 'Codes & .cht',
+      fastDesc: 'Speed up gameplay',
+      captureDesc: 'Clean screen capture',
+      orientationTitle: 'Orientation',
+      orientationToLandscape: 'Switch to landscape',
+      orientationToPortrait: 'Switch to portrait',
+      controlsDesc: 'Move and resize on-screen layout',
+      saveDesc: 'Save state',
+      loadDesc: 'Quick list',
+      quitBtn: 'Quit',
+      resumeBtn: 'Resume',
+      resetLayoutTitle: 'Reset layout',
+      resetLayoutDesc: 'Optimal fit for this screen',
+      confirmRestart: 'Confirm restart',
+      confirmRestartHint: 'Confirm',
+    },
   },
   licenses: {
     android: [
@@ -1449,9 +1898,14 @@ const EN: TranslationCatalog = {
         role: '64-bit 3D (N64) emulation with GLideN64 / OpenGL ES 3',
       },
       {
-        name: 'Capacitor 8, React 19, Lucide, Apache Commons Compress',
-        license: 'MIT / ISC / Apache 2.0',
+        name: 'Capacitor 8, React 19, Lucide, Apache Commons Compress, XZ',
+        license: 'MIT / ISC / Apache 2.0 / 0BSD',
         role: 'UI, Android bridge and .zip / .7z archive extraction',
+      },
+      {
+        name: 'Space Grotesk & Plus Jakarta Sans',
+        license: 'SIL OFL 1.1',
+        role: 'Locally bundled typefaces',
       },
     ],
     web: [
@@ -1486,9 +1940,19 @@ const EN: TranslationCatalog = {
         role: 'Mega Drive & Game Gear emulation — Web only',
       },
       {
-        name: 'React 19, Vite, Lucide, 7z-wasm',
+        name: 'React 19, Vite, Lucide',
         license: 'MIT / ISC',
-        role: 'PWA web interface and .7z archive extraction',
+        role: 'PWA web interface',
+      },
+      {
+        name: '7z-wasm (7-Zip)',
+        license: 'LGPL-2.1+ & unRAR',
+        role: 'In-browser .7z archive extraction. Per Alexander Roshal’s unRAR license, the unRAR code may not be used to re-create the RAR compression algorithm or develop a RAR (WinRAR) compatible archiver.',
+      },
+      {
+        name: 'Space Grotesk & Plus Jakarta Sans',
+        license: 'SIL OFL 1.1',
+        role: 'Self-hosted typefaces',
       },
     ],
   },
@@ -1629,11 +2093,14 @@ const EN: TranslationCatalog = {
     ],
     closingTitle: 'Ready to try a cartridge right now',
     closingBody:
-      'The Android app is coming soon to Google Play. Until then, you can test the interface and your lightweight 8-bit or 16-bit games in the online emulator.',
+      'Download SéROM for free on Google Play to enjoy all 9 consoles at native 60 fps offline, or try the lightweight web emulator with your 8-bit and 16-bit games.',
     closingWebLink: 'Open lightweight web emulator',
     footerNote:
       'SéROM is an independent ad-free application. No ROMs or BIOS files are included.',
+    footerDisclaimer:
+      'Nintendo 64, Nintendo DS, Mega Drive and Game Gear are registered trademarks of their respective owners. SéROM is an independent project not affiliated with any console manufacturer.',
     footerPrivacy: 'Privacy Policy',
+    footerLegal: 'Legal Notice',
     footerWebApp: 'Online emulator',
   },
 };

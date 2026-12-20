@@ -8,7 +8,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameOptionsDialog } from './components/GameOptionsDialog';
 import { LibraryView } from './components/LibraryView';
 import { PlayerView } from './components/PlayerView';
-import { SettingsDialog, type SettingsTabId } from './components/SettingsDialog';
+import { SettingsDialog, type SettingsPageId } from './components/SettingsDialog';
+import { SplashIntroOverlay } from './components/SplashIntroOverlay';
+import { WebLandingPage } from './components/WebLandingPage';
 import { I18nProvider, useI18n } from './i18n';
 import {
   SeromStorage,
@@ -34,6 +36,7 @@ import {
   savePreferredShell,
   saveSettings,
   saveSram,
+  toggleRomFavorite,
   updateRomMetadata,
 } from './storage/db';
 import type {
@@ -81,6 +84,21 @@ function readInitialLanguagePref(): AppLanguage {
   return 'system';
 }
 
+function readInitialWebView(): 'landing' | 'emulator' {
+  if (isNativeAndroid()) return 'emulator';
+  if (typeof window === 'undefined') return 'landing';
+  const path = window.location.pathname.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  if (
+    path.startsWith('/play') ||
+    path.startsWith('/app') ||
+    params.get('mode') === 'play'
+  ) {
+    return 'emulator';
+  }
+  return 'landing';
+}
+
 const EMPTY_BIOS_STATUS: BiosStatus = {
   'bios7.bin': false,
   'bios9.bin': false,
@@ -116,10 +134,32 @@ function AppShell({
   const [launchSkipAutoResume, setLaunchSkipAutoResume] = useState(false);
   const [optionsRom, setOptionsRom] = useState<RomMetadata | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('style');
+  const [settingsPage, setSettingsPage] = useState<SettingsPageId>('root');
   const [importingLabel, setImportingLabel] = useState<string | null>(null);
+  const [webView, setWebView] = useState<'landing' | 'emulator'>(
+    readInitialWebView
+  );
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (isNativeAndroid()) return;
+    const onPopState = () => {
+      setWebView(readInitialWebView());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateWebView = useCallback((next: 'landing' | 'emulator') => {
+    if (isNativeAndroid()) return;
+    setWebView(next);
+    const targetPath = next === 'emulator' ? '/play' : '/';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
 
   useEffect(() => {
     setRoms(initialRoms);
@@ -153,7 +193,11 @@ function AppShell({
     void setNativeImmersiveMode(false);
     return subscribeAndroidBackButton(() => {
       if (settingsOpen) {
-        setSettingsOpen(false);
+        if (settingsPage !== 'root') {
+          setSettingsPage('root');
+        } else {
+          setSettingsOpen(false);
+        }
         return;
       }
       if (optionsRom) {
@@ -162,7 +206,7 @@ function AppShell({
       }
       exitAndroidApp();
     });
-  }, [activeRom, settingsOpen, optionsRom]);
+  }, [activeRom, settingsOpen, settingsPage, optionsRom]);
 
   const handleImportBios = async (fileName: BiosFileName, file: File) => {
     await saveBiosFile(fileName, file);
@@ -374,6 +418,17 @@ function AppShell({
     }
   };
 
+  const handleToggleFavorite = async (romId: string) => {
+    const current = roms.find((r) => r.id === romId);
+    if (!current) return;
+    const nextFav = !current.isFavorite;
+    const updated = await toggleRomFavorite(romId, nextFav);
+    if (updated) {
+      syncUpdatedRom(updated);
+      playUiTone(settings.soundEffectsEnabled, 'save');
+    }
+  };
+
   const handleChangeCover = async (romId: string, file: File) => {
     try {
       const dataUrl = await imageFileToCoverDataUrl(file);
@@ -493,6 +548,21 @@ function AppShell({
         : t.toasts.romRemoved
     );
   };
+
+  if (!isNativeAndroid() && webView === 'landing' && !activeRom) {
+    return (
+      <WebLandingPage
+        colorScheme={settings.colorScheme}
+        language={settings.language}
+        onChangeColorScheme={(scheme) =>
+          onUpdateSettings({ colorScheme: scheme })
+        }
+        onChangeLanguage={(language) => onUpdateSettings({ language })}
+        onOpenWebEmulator={() => navigateWebView('emulator')}
+      />
+    );
+  }
+
   return (
     <>
       {activeRom ? (
@@ -533,20 +603,31 @@ function AppShell({
           }}
           onOpenOptions={setOptionsRom}
           onOpenSettings={() => {
-            setSettingsTab('style');
+            setSettingsPage('root');
             setSettingsOpen(true);
           }}
           onOpenConsolesInfo={() => {
-            setSettingsTab('consoles');
+            setSettingsPage('consoles');
             setSettingsOpen(true);
           }}
-          onBackToOverview={undefined}
+          onOpenFaq={() => {
+            setSettingsPage('faq');
+            setSettingsOpen(true);
+          }}
+          onOpenGamepad={() => {
+            setSettingsPage('gamepad');
+            setSettingsOpen(true);
+          }}
+          onBackToOverview={
+            isNativeAndroid() ? undefined : () => navigateWebView('landing')
+          }
         />
       )}
 
       <SettingsDialog
         open={settingsOpen}
-        initialTab={settingsTab}
+        page={settingsPage}
+        onNavigate={setSettingsPage}
         settings={settings}
         biosStatus={biosStatus}
         missingCoversCount={roms.filter((r) => !r.coverDataUrl).length}
@@ -554,6 +635,7 @@ function AppShell({
         onFetchMissingCovers={handleFetchMissingCovers}
         onImportBios={handleImportBios}
         onDeleteBios={handleDeleteBios}
+        onNotify={notify}
         onClose={() => setSettingsOpen(false)}
       />
 
@@ -578,6 +660,7 @@ function AppShell({
           void refreshSaveStateCounts();
         }}
         onRename={handleRenameRom}
+        onToggleFavorite={handleToggleFavorite}
         onChangeCover={handleChangeCover}
         onAutoFetchCover={handleAutoFetchCover}
         onRemoveCover={handleRemoveCover}
@@ -585,6 +668,7 @@ function AppShell({
         onImportSram={handleImportSram}
         onExportSram={handleExportSram}
         onDelete={handleDeleteRom}
+        onNotify={notify}
       />
 
       {toast && (
@@ -606,6 +690,7 @@ export function App() {
   const [initialBios, setInitialBios] = useState<BiosStatus>(EMPTY_BIOS_STATUS);
   const [initialCounts, setInitialCounts] = useState<Record<string, number>>({});
   const [libraryReady, setLibraryReady] = useState(false);
+  const [showSplashIntro, setShowSplashIntro] = useState(() => isNativeAndroid());
 
   useEffect(() => {
     void (async () => {
@@ -657,6 +742,12 @@ export function App() {
         initialCounts={initialCounts}
         libraryReady={libraryReady}
       />
+      {showSplashIntro && (
+        <SplashIntroOverlay
+          ready={libraryReady}
+          onFinished={() => setShowSplashIntro(false)}
+        />
+      )}
     </I18nProvider>
   );
 }

@@ -10,7 +10,18 @@ import './styles/tokens.css';
 import './styles/global.css';
 import './styles/library.css';
 import './styles/console.css';
+import './styles/landing.css';
 import { App } from './App';
+import { isNativeAndroid } from './platform/nativeBridge';
+
+// Sécurité Android : désenregistre tout éventuel Service Worker résiduel (jamais utilisé en natif)
+if (isNativeAndroid() && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.getRegistrations().then((regs) => {
+    for (const reg of regs) {
+      void reg.unregister();
+    }
+  });
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

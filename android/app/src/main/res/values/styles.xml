@@ -15,8 +15,10 @@
         <item name="android:background">@null</item>
     </style>
 
-
+    <!-- Splash natif AndroidX net (sans bitmap étiré flou) relayant immédiatement vers l'animation vectorielle -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">#f2f5f8</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_round</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 </resources>

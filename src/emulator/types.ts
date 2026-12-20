@@ -98,6 +98,7 @@ export interface EmulatorEngine {
   setDsScreenLayout?(mode: DsScreenMode, orientation: OrientationMode): void;
   sendTouchPointer?(u: number, v: number, pressed: boolean): void;
   sendAnalog?(stick: AnalogStickId, x: number, y: number): void;
+  applyCheats?(cheats: { code: string; enabled: boolean }[]): Promise<void>;
 
   destroy(): Promise<void>;
 }

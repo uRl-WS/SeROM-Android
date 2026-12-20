@@ -14,6 +14,7 @@ import {
 import {
   ArrowLeft,
   Camera,
+  ChevronRight,
   Download,
   FastForward,
   Gamepad2,
@@ -24,7 +25,6 @@ import {
   Move,
   PanelBottom,
   PanelTop,
-  Pause,
   Play,
   RectangleHorizontal,
   RotateCcw,
@@ -37,11 +37,11 @@ import {
   Upload,
   Volume2,
   VolumeX,
-  X,
 } from 'lucide-react';
 import { CONSOLES, SHELL_THEMES } from '../data/shells';
 import { useI18n } from '../i18n';
 import type {
+  CheatEntry,
   ConsoleId,
   DsScreenMode,
   MegaDrivePadMode,
@@ -51,12 +51,15 @@ import type {
   ScreenFilter,
   ShellThemeId,
 } from '../types/serom';
+import { CheatsPanel } from './CheatsPanel';
 
 interface InGameMenuDialogProps {
   open: boolean;
+  romId: string;
   gameTitle: string;
   consoleId: ConsoleId;
   shellTheme: ShellThemeId;
+  minimalOpacity: number;
   screenFilter: ScreenFilter;
   hapticsEnabled: boolean;
   soundEffectsEnabled: boolean;
@@ -72,12 +75,15 @@ interface InGameMenuDialogProps {
   muted: boolean;
   paused: boolean;
   saveStates: SaveStateEntry[];
+  activeCheatsCount: number;
   onClose: () => void;
   onTogglePause: () => void;
   onCreateSaveState: () => Promise<void>;
-  onLoadSaveState: (entry: SaveStateEntry) => Promise<void>;
+  onLoadSaveState: (entry: SaveStateEntry) => Promise<boolean>;
   onDeleteSaveState: (id: string) => Promise<void>;
+  onCheatsChanged: (cheats: CheatEntry[]) => void;
   onChangeShell: (theme: ShellThemeId) => void;
+  onChangeMinimalOpacity: (opacity: number) => void;
   onChangeFilter: (filter: ScreenFilter) => void;
   onToggleHaptics: () => void;
   onToggleSoundEffects: () => void;
@@ -97,15 +103,18 @@ interface InGameMenuDialogProps {
   onImportSram: (file: File) => Promise<void>;
   onRestart: () => void;
   onExitGame: () => Promise<void>;
+  onNotify: (message: string) => void;
 }
 
-type GlassSubView = 'grid' | 'states' | 'options';
+type GlassSubView = 'grid' | 'states' | 'cheats' | 'options';
 
 export function InGameMenuDialog({
   open,
+  romId,
   gameTitle,
   consoleId,
   shellTheme,
+  minimalOpacity,
   screenFilter,
   hapticsEnabled,
   soundEffectsEnabled,
@@ -121,12 +130,15 @@ export function InGameMenuDialog({
   muted,
   paused,
   saveStates,
+  activeCheatsCount,
   onClose,
   onTogglePause,
   onCreateSaveState,
   onLoadSaveState,
   onDeleteSaveState,
+  onCheatsChanged,
   onChangeShell,
+  onChangeMinimalOpacity,
   onChangeFilter,
   onToggleHaptics,
   onToggleSoundEffects,
@@ -146,6 +158,7 @@ export function InGameMenuDialog({
   onImportSram,
   onRestart,
   onExitGame,
+  onNotify,
 }: InGameMenuDialogProps) {
   const { t, formatShortDate, formatShortTime } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -154,6 +167,7 @@ export function InGameMenuDialog({
   const [subView, setSubView] = useState<GlassSubView>('grid');
   const [savingQuick, setSavingQuick] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  const [confirmRestart, setConfirmRestart] = useState(false);
   const [pendingAction, setPendingAction] = useState<{
     type: 'load' | 'delete';
     entry: SaveStateEntry;
@@ -181,25 +195,42 @@ export function InGameMenuDialog({
     if (open) {
       setSubView('grid');
       setPendingAction(null);
+      setConfirmRestart(false);
       if (!dialog.open) {
         dialog.showModal();
       }
     } else if (dialog.open) {
       setPendingAction(null);
+      setConfirmRestart(false);
       dialog.close();
     }
   }, [open]);
 
   useEffect(() => {
     setPendingAction(null);
+    setConfirmRestart(false);
     if (menuBodyRef.current) {
       menuBodyRef.current.scrollTop = 0;
     }
   }, [open, subView]);
 
+  useEffect(() => {
+    if (!confirmRestart) return;
+    const timer = window.setTimeout(() => setConfirmRestart(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmRestart]);
+
+  const handleResume = () => {
+    if (paused) {
+      onTogglePause();
+    } else {
+      onClose();
+    }
+  };
+
   const handleDialogClick = (e: ReactMouseEvent<HTMLDialogElement>) => {
     if (e.target === dialogRef.current) {
-      onClose();
+      handleResume();
     }
   };
 
@@ -228,9 +259,11 @@ export function InGameMenuDialog({
     setBusyPending(true);
     try {
       if (pendingAction.type === 'load') {
-        await onLoadSaveState(pendingAction.entry);
+        const loaded = await onLoadSaveState(pendingAction.entry);
         setPendingAction(null);
-        onClose();
+        if (loaded) {
+          onClose();
+        }
       } else {
         await onDeleteSaveState(pendingAction.entry.id);
         setPendingAction(null);
@@ -247,6 +280,19 @@ export function InGameMenuDialog({
         ? t.inGameMenu.dsTop
         : t.inGameMenu.dsBottom;
 
+  const minimalOpacityPct = Math.round(
+    Math.min(0.95, Math.max(0.2, minimalOpacity)) * 100
+  );
+
+  const subTitle =
+    subView === 'states'
+      ? t.inGameMenu.statesTitle
+      : subView === 'cheats'
+        ? t.v110.cheats.title
+        : subView === 'options'
+          ? t.inGameMenu.optionsTitle
+          : gameTitle;
+
   return (
     <dialog
       ref={dialogRef}
@@ -260,7 +306,7 @@ export function InGameMenuDialog({
         } else if (subView !== 'grid') {
           setSubView('grid');
         } else {
-          onClose();
+          handleResume();
         }
       }}
       onClick={handleDialogClick}
@@ -274,7 +320,7 @@ export function InGameMenuDialog({
               onClick={() => setSubView('grid')}
               aria-label={t.inGameMenu.backToMenu}
             >
-              <ArrowLeft size={18} />
+              <ArrowLeft size={17} />
               <span>{t.common.menu}</span>
             </button>
           ) : (
@@ -282,210 +328,286 @@ export function InGameMenuDialog({
           )}
 
           <div className="glass-title-wrap">
-            <h1 className="glass-menu-title">
-              {subView === 'states'
-                ? t.inGameMenu.statesTitle
-                : subView === 'options'
-                  ? t.inGameMenu.optionsTitle
-                  : gameTitle}
-            </h1>
+            <h1 className="glass-menu-title">{subTitle}</h1>
           </div>
 
-          <button
-            type="button"
-            className="glass-close-btn"
-            aria-label={t.inGameMenu.closeMenu}
-            title={t.inGameMenu.closeMenu}
-            onClick={onClose}
-          >
-            <X size={20} />
-          </button>
+          {subView !== 'grid' ? (
+            <button
+              type="button"
+              className="glass-header-resume-btn"
+              aria-label={t.inGameMenu.resumeGame}
+              title={t.inGameMenu.resumeGame}
+              onClick={handleResume}
+            >
+              <Play size={16} fill="currentColor" />
+            </button>
+          ) : canFullscreen ? (
+            <button
+              type="button"
+              className={`glass-fs-pill ${isFullscreen ? 'is-active' : ''}`}
+              aria-pressed={isFullscreen}
+              aria-label={
+                isFullscreen
+                  ? t.inGameMenu.exitFullscreen
+                  : t.inGameMenu.fullscreen
+              }
+              title={
+                isFullscreen
+                  ? t.inGameMenu.exitFullscreen
+                  : t.inGameMenu.fullscreen
+              }
+              onClick={() => {
+                void onToggleFullscreen();
+              }}
+            >
+              {isFullscreen ? (
+                <Minimize2 size={15} />
+              ) : (
+                <Maximize2 size={15} />
+              )}
+            </button>
+          ) : (
+            <span className="glass-header-spacer" aria-hidden="true" />
+          )}
         </header>
 
-        <div ref={menuBodyRef} className="glass-menu-body">
+        <div ref={menuBodyRef} className="glass-menu-body no-scrollbar">
+          {/* ===== VUE PRINCIPALE : MENU PAUSE VERRE DÉPOLI ===== */}
           {subView === 'grid' && (
-            <div className="glass-tiles-grid">
-              <button
-                type="button"
-                className="glass-tile"
-                disabled={savingQuick}
-                onClick={() => void handleQuickSaveClick()}
-              >
-                <Save size={28} strokeWidth={1.9} />
-                <span className="glass-tile-label">
-                  {savingQuick ? t.inGameMenu.savingShort : t.inGameMenu.saveTile}
+            <div className="glass-main-stack">
+              {/* Groupe 1 : Outils de partie (grille 2×2) */}
+              <div className="glass-group">
+                <span className="glass-group-heading">
+                  {t.v110.pauseMenu.toolsHeading}
                 </span>
-              </button>
-
-              <button
-                type="button"
-                className="glass-tile"
-                onClick={() => setSubView('states')}
-              >
-                <span className="glass-tile-icon-wrap">
-                  <History size={28} strokeWidth={1.9} />
-                  {saveStates.length > 0 && (
-                    <span className="glass-tile-badge tabular-nums">
-                      {saveStates.length}
+                <div className="glass-tools-grid">
+                  {/* 1. Triche */}
+                  <button
+                    type="button"
+                    className={`glass-tool-card ${
+                      activeCheatsCount > 0 ? 'is-active' : ''
+                    }`}
+                    onClick={() => setSubView('cheats')}
+                  >
+                    <span className="glass-tile-icon-wrap">
+                      <Sparkles size={22} strokeWidth={2} />
+                      {activeCheatsCount > 0 && (
+                        <span className="glass-tile-badge tabular-nums">
+                          {activeCheatsCount}
+                        </span>
+                      )}
                     </span>
-                  )}
-                </span>
-                <span className="glass-tile-label">{t.inGameMenu.loadTile}</span>
-              </button>
+                    <span className="glass-tool-copy">
+                      <strong>{t.v110.pauseMenu.cheatTile}</strong>
+                      <span>{t.v110.pauseMenu.cheatDesc}</span>
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                className={`glass-tile ${fastForward ? 'is-active' : ''}`}
-                aria-pressed={fastForward}
-                onClick={onToggleFastForward}
-              >
-                <FastForward size={28} strokeWidth={1.9} />
-                <span className="glass-tile-label">
-                  {fastForward
-                    ? t.inGameMenu.fastActive(fastForwardSpeed)
-                    : t.inGameMenu.fastIdle(fastForwardSpeed)}
-                </span>
-              </button>
+                  {/* 2. Avance ×2 */}
+                  <button
+                    type="button"
+                    className={`glass-tool-card ${
+                      fastForward ? 'is-active' : ''
+                    }`}
+                    aria-pressed={fastForward}
+                    onClick={onToggleFastForward}
+                  >
+                    <FastForward size={22} strokeWidth={2} />
+                    <span className="glass-tool-copy">
+                      <strong>
+                        {fastForward
+                          ? t.inGameMenu.fastActive(fastForwardSpeed)
+                          : t.inGameMenu.fastIdle(fastForwardSpeed)}
+                      </strong>
+                      <span>{t.v110.pauseMenu.fastDesc}</span>
+                    </span>
+                  </button>
 
-              {consoleId === 'ds' ? (
-                <button
-                  type="button"
-                  className={`glass-tile ${dsScreenMode !== 'both' ? 'is-active' : ''}`}
-                  onClick={onCycleDsScreenMode}
-                >
-                  {dsScreenMode === 'both' ? (
-                    <Rows2 size={28} strokeWidth={1.9} />
-                  ) : dsScreenMode === 'top' ? (
-                    <PanelTop size={28} strokeWidth={1.9} />
+                  {/* 3. Capture */}
+                  <button
+                    type="button"
+                    className="glass-tool-card"
+                    disabled={capturing}
+                    onClick={() => void handleScreenshotClick()}
+                  >
+                    <Camera size={22} strokeWidth={2} />
+                    <span className="glass-tool-copy">
+                      <strong>
+                        {capturing
+                          ? t.inGameMenu.capturingShort
+                          : t.inGameMenu.captureTile}
+                      </strong>
+                      <span>{t.v110.pauseMenu.captureDesc}</span>
+                    </span>
+                  </button>
+
+                  {/* 4. Tuile contextuelle : DS écrans / MD 3-6 btn / Orientation */}
+                  {consoleId === 'ds' ? (
+                    <button
+                      type="button"
+                      className={`glass-tool-card ${
+                        dsScreenMode !== 'both' ? 'is-active' : ''
+                      }`}
+                      onClick={onCycleDsScreenMode}
+                    >
+                      {dsScreenMode === 'both' ? (
+                        <Rows2 size={22} strokeWidth={2} />
+                      ) : dsScreenMode === 'top' ? (
+                        <PanelTop size={22} strokeWidth={2} />
+                      ) : (
+                        <PanelBottom size={22} strokeWidth={2} />
+                      )}
+                      <span className="glass-tool-copy">
+                        <strong>{dsModeLabel}</strong>
+                        <span>{t.inGameMenu.dsDisplayLabel}</span>
+                      </span>
+                    </button>
+                  ) : consoleId === 'md' ? (
+                    <button
+                      type="button"
+                      className={`glass-tool-card ${
+                        megaDrivePadMode === '6btn' ? 'is-active' : ''
+                      }`}
+                      onClick={() => {
+                        onChangeMegaDrivePadMode(
+                          megaDrivePadMode === '6btn' ? '3btn' : '6btn'
+                        );
+                        onClose();
+                      }}
+                    >
+                      <Gamepad2 size={22} strokeWidth={2} />
+                      <span className="glass-tool-copy">
+                        <strong>
+                          {megaDrivePadMode === '6btn'
+                            ? t.inGameMenu.md6Btn
+                            : t.inGameMenu.md3Btn}
+                        </strong>
+                        <span>Mega Drive</span>
+                      </span>
+                    </button>
                   ) : (
-                    <PanelBottom size={28} strokeWidth={1.9} />
+                    <button
+                      type="button"
+                      className="glass-tool-card"
+                      onClick={() => {
+                        onToggleOrientation();
+                        onClose();
+                      }}
+                    >
+                      {orientation === 'portrait' ? (
+                        <RectangleHorizontal size={22} strokeWidth={2} />
+                      ) : (
+                        <Smartphone size={22} strokeWidth={2} />
+                      )}
+                      <span className="glass-tool-copy">
+                        <strong>{t.v110.pauseMenu.orientationTitle}</strong>
+                        <span>
+                          {orientation === 'portrait'
+                            ? t.v110.pauseMenu.orientationToLandscape
+                            : t.v110.pauseMenu.orientationToPortrait}
+                        </span>
+                      </span>
+                    </button>
                   )}
-                  <span className="glass-tile-label">{dsModeLabel}</span>
-                </button>
-              ) : consoleId === 'md' ? (
+                </div>
+              </div>
+
+              {/* Groupe 2 : Console & Contrôles (2 lignes propres) */}
+              <div className="glass-group">
+                <span className="glass-group-heading">
+                  {t.v110.pauseMenu.consoleHeading}
+                </span>
+                <div className="glass-rows-card">
+                  <button
+                    type="button"
+                    className="glass-list-row"
+                    onClick={() => {
+                      onClose();
+                      onEnterEditMode();
+                    }}
+                  >
+                    <span className="glass-row-icon">
+                      <Move size={18} />
+                    </span>
+                    <span className="glass-row-copy">
+                      <strong>{t.inGameMenu.controlsAndScreen}</strong>
+                      <span>{t.v110.pauseMenu.controlsDesc}</span>
+                    </span>
+                    <ChevronRight size={17} className="glass-row-chevron" />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="glass-list-row"
+                    onClick={() => setSubView('options')}
+                  >
+                    <span className="glass-row-icon">
+                      <SlidersHorizontal size={18} />
+                    </span>
+                    <span className="glass-row-copy">
+                      <strong>{t.inGameMenu.optionsTitle}</strong>
+                      <span>{t.shells[shellTheme]}</span>
+                    </span>
+                    <ChevronRight size={17} className="glass-row-chevron" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Groupe 3 : Sauvegarde & Chargement en zone pouce (bas) */}
+              <div className="glass-thumb-saves">
                 <button
                   type="button"
-                  className={`glass-tile ${megaDrivePadMode === '6btn' ? 'is-active' : ''}`}
-                  onClick={() => {
-                    onChangeMegaDrivePadMode(
-                      megaDrivePadMode === '6btn' ? '3btn' : '6btn'
-                    );
-                    onClose();
-                  }}
+                  className="glass-save-card"
+                  disabled={savingQuick}
+                  onClick={() => void handleQuickSaveClick()}
                 >
-                  <Gamepad2 size={28} strokeWidth={1.9} />
-                  <span className="glass-tile-label">
-                    {megaDrivePadMode === '6btn'
-                      ? t.inGameMenu.md6Btn
-                      : t.inGameMenu.md3Btn}
+                  <Save size={22} strokeWidth={2} />
+                  <span className="glass-tool-copy">
+                    <strong>
+                      {savingQuick
+                        ? t.inGameMenu.savingShort
+                        : t.inGameMenu.saveTile}
+                    </strong>
+                    <span>{t.v110.pauseMenu.saveDesc}</span>
                   </span>
                 </button>
-              ) : (
+
                 <button
                   type="button"
-                  className="glass-tile"
-                  onClick={() => {
-                    onToggleOrientation();
-                    onClose();
-                  }}
+                  className="glass-save-card"
+                  onClick={() => setSubView('states')}
                 >
-                  {orientation === 'portrait' ? (
-                    <RectangleHorizontal size={28} strokeWidth={1.9} />
-                  ) : (
-                    <Smartphone size={28} strokeWidth={1.9} />
-                  )}
-                  <span className="glass-tile-label">
-                    {orientation === 'portrait'
-                      ? t.inGameMenu.landscape
-                      : t.inGameMenu.portrait}
+                  <span className="glass-tile-icon-wrap">
+                    <History size={22} strokeWidth={2} />
+                    {saveStates.length > 0 && (
+                      <span className="glass-tile-badge tabular-nums">
+                        {saveStates.length}
+                      </span>
+                    )}
+                  </span>
+                  <span className="glass-tool-copy">
+                    <strong>{t.inGameMenu.loadTile}</strong>
+                    <span>{t.v110.pauseMenu.loadDesc}</span>
                   </span>
                 </button>
-              )}
-
-              <button
-                type="button"
-                className="glass-tile"
-                disabled={capturing}
-                onClick={() => void handleScreenshotClick()}
-              >
-                <Camera size={28} strokeWidth={1.9} />
-                <span className="glass-tile-label">
-                  {capturing
-                    ? t.inGameMenu.capturingShort
-                    : t.inGameMenu.captureTile}
-                </span>
-              </button>
-
-              {canFullscreen ? (
-                <button
-                  type="button"
-                  className={`glass-tile ${isFullscreen ? 'is-active' : ''}`}
-                  aria-pressed={isFullscreen}
-                  onClick={() => {
-                    void onToggleFullscreen();
-                    onClose();
-                  }}
-                >
-                  {isFullscreen ? (
-                    <Minimize2 size={28} strokeWidth={1.9} />
-                  ) : (
-                    <Maximize2 size={28} strokeWidth={1.9} />
-                  )}
-                  <span className="glass-tile-label">
-                    {isFullscreen
-                      ? t.inGameMenu.exitFullscreen
-                      : t.inGameMenu.fullscreen}
-                  </span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="glass-tile"
-                  onClick={() => {
-                    onToggleOrientation();
-                    onClose();
-                  }}
-                >
-                  {orientation === 'portrait' ? (
-                    <RectangleHorizontal size={28} strokeWidth={1.9} />
-                  ) : (
-                    <Smartphone size={28} strokeWidth={1.9} />
-                  )}
-                  <span className="glass-tile-label">
-                    {orientation === 'portrait'
-                      ? t.inGameMenu.landscape
-                      : t.inGameMenu.portrait}
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                className="glass-tile"
-                onClick={() => {
-                  onClose();
-                  onEnterEditMode();
-                }}
-              >
-                <Move size={28} strokeWidth={1.9} />
-                <span className="glass-tile-label">
-                  {t.inGameMenu.controlsAndScreen}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="glass-tile"
-                onClick={() => setSubView('options')}
-              >
-                <SlidersHorizontal size={28} strokeWidth={1.9} />
-                <span className="glass-tile-label">
-                  {t.inGameMenu.shellAndOptions}
-                </span>
-              </button>
+              </div>
             </div>
           )}
 
+          {/* ===== SOUS-VUE : CODES DE TRICHE EN DIRECT ===== */}
+          {subView === 'cheats' && (
+            <div className="glass-subpanel">
+              <CheatsPanel
+                romId={romId}
+                consoleId={consoleId}
+                variant="glass"
+                onCheatsChanged={onCheatsChanged}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
+
+          {/* ===== SOUS-VUE : INSTANTANÉS ===== */}
           {subView === 'states' && (
             <div className="glass-subpanel">
               {pendingAction ? (
@@ -653,6 +775,7 @@ export function InGameMenuDialog({
             </div>
           )}
 
+          {/* ===== SOUS-VUE : COQUE & RÉGLAGES (sans dock redondant en bas) ===== */}
           {subView === 'options' && (
             <div className="glass-subpanel">
               <section className="glass-card-section">
@@ -669,7 +792,9 @@ export function InGameMenuDialog({
                       onClick={() => onChangeShell(theme.id)}
                     >
                       <span
-                        className="shell-swatch-pill"
+                        className={`shell-swatch-pill ${
+                          theme.id === 'minimal' ? 'is-minimal-swatch' : ''
+                        }`}
                         style={
                           {
                             background: theme.swatchPrimary,
@@ -677,12 +802,44 @@ export function InGameMenuDialog({
                           } as CSSProperties
                         }
                       />
-                      <span className="shell-swatch-name">
-                        {t.shells[theme.id]}
+                      <span className="shell-swatch-label-col">
+                        <span className="shell-swatch-name">
+                          {t.shells[theme.id]}
+                        </span>
+                        {theme.id === 'minimal' && (
+                          <span className="shell-new-pill">
+                            {t.v110.minimal.badgeNew}
+                          </span>
+                        )}
                       </span>
                     </button>
                   ))}
                 </div>
+
+                {shellTheme === 'minimal' && (
+                  <div className="glass-opacity-row">
+                    <div className="glass-opacity-head">
+                      <span className="glass-option-label">
+                        {t.v110.minimal.opacityTitle}
+                      </span>
+                      <span className="glass-opacity-pct tabular-nums">
+                        {minimalOpacityPct}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={20}
+                      max={95}
+                      step={5}
+                      value={minimalOpacityPct}
+                      aria-label={t.v110.minimal.opacityTitle}
+                      className="settings-range-slider"
+                      onChange={(e) =>
+                        onChangeMinimalOpacity(Number(e.target.value) / 100)
+                      }
+                    />
+                  </div>
+                )}
               </section>
 
               <section className="glass-card-section">
@@ -725,7 +882,10 @@ export function InGameMenuDialog({
                         [
                           { value: 'auto', label: t.inGameMenu.n64RenderAuto },
                           { value: 'fast', label: t.inGameMenu.n64RenderFast },
-                          { value: 'compat', label: t.inGameMenu.n64RenderCompat },
+                          {
+                            value: 'compat',
+                            label: t.inGameMenu.n64RenderCompat,
+                          },
                         ] as { value: N64RenderMode; label: string }[]
                       ).map((opt) => (
                         <button
@@ -813,7 +973,8 @@ export function InGameMenuDialog({
                   </button>
                 </div>
 
-                <div className="dialog-actions-grid">
+                {/* Orientation discrète conservée ici pour DS & MD dont la 4e tuile principale est spécialisée */}
+                {(consoleId === 'ds' || consoleId === 'md') && (
                   <button
                     type="button"
                     className="glass-pill-btn"
@@ -827,22 +988,28 @@ export function InGameMenuDialog({
                     ) : (
                       <Smartphone size={16} />
                     )}
-                    {orientation === 'portrait'
-                      ? t.inGameMenu.landscapeShell
-                      : t.inGameMenu.portraitShell}
+                    <span>
+                      {orientation === 'portrait'
+                        ? t.inGameMenu.landscapeShell
+                        : t.inGameMenu.portraitShell}
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    className="glass-pill-btn"
-                    onClick={() => {
-                      onApplyIdealFit();
-                      onClose();
-                    }}
-                  >
-                    <Sparkles size={16} />
-                    {t.inGameMenu.idealFit}
-                  </button>
-                </div>
+                )}
+
+                <button
+                  type="button"
+                  className="glass-reset-layout-btn"
+                  onClick={() => {
+                    onApplyIdealFit();
+                    onClose();
+                  }}
+                >
+                  <RotateCcw size={16} />
+                  <span className="glass-reset-copy">
+                    <strong>{t.v110.pauseMenu.resetLayoutTitle}</strong>
+                    <span>{t.v110.pauseMenu.resetLayoutDesc}</span>
+                  </span>
+                </button>
               </section>
 
               <section className="glass-card-section">
@@ -866,102 +1033,81 @@ export function InGameMenuDialog({
                 <div className="dialog-actions-grid">
                   <button
                     type="button"
-                    className="glass-pill-btn"
+                    className="glass-pill-btn glass-sram-single-line"
                     onClick={() => void onExportSram()}
                   >
-                    <Download size={16} />
-                    {t.inGameMenu.exportSram}
+                    <Download size={15} />
+                    <span>{t.inGameMenu.exportSram}</span>
                   </button>
                   <button
                     type="button"
-                    className="glass-pill-btn"
+                    className="glass-pill-btn glass-sram-single-line"
                     onClick={() => sramInputRef.current?.click()}
                   >
-                    <Upload size={16} />
-                    {t.inGameMenu.importSram}
+                    <Upload size={15} />
+                    <span>{t.inGameMenu.importSram}</span>
                   </button>
                 </div>
               </section>
 
               <button
                 type="button"
-                className="glass-pill-btn is-danger"
+                className={`glass-pill-btn is-danger ${
+                  confirmRestart ? 'is-confirming' : ''
+                }`}
                 onClick={() => {
+                  if (!confirmRestart) {
+                    setConfirmRestart(true);
+                    return;
+                  }
+                  setConfirmRestart(false);
                   onRestart();
                   onClose();
                 }}
               >
                 <RotateCcw size={16} />
-                {t.inGameMenu.restartConsole}
+                <span>
+                  {confirmRestart
+                    ? t.v110.pauseMenu.confirmRestart
+                    : t.inGameMenu.restartConsole}
+                </span>
               </button>
             </div>
           )}
         </div>
 
-        <footer className="glass-menu-dock">
-          <button
-            type="button"
-            className="glass-dock-circle"
-            aria-label={t.inGameMenu.returnToLibrary}
-            title={t.inGameMenu.returnToLibrary}
-            onClick={() => void onExitGame()}
-          >
-            <Home size={22} />
-          </button>
-
-          <div className="glass-dock-mid">
+        {/* Barre inférieure unifiée uniquement sur le menu principal (Quitter · Son · Reprendre) */}
+        {subView === 'grid' && (
+          <footer className="glass-menu-dock-v2">
             <button
               type="button"
-              className={`glass-dock-mini ${muted ? 'is-muted' : ''}`}
+              className="glass-dock-quit"
+              onClick={() => void onExitGame()}
+            >
+              <Home size={18} />
+              <span>{t.v110.pauseMenu.quitBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`glass-dock-sound ${muted ? 'is-muted' : ''}`}
               aria-label={muted ? t.inGameMenu.unmute : t.inGameMenu.mute}
               title={muted ? t.inGameMenu.unmute : t.inGameMenu.mute}
               onClick={onToggleMute}
             >
-              {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+              {muted ? <VolumeX size={19} /> : <Volume2 size={19} />}
             </button>
+
             <button
               type="button"
-              className="glass-dock-mini"
-              aria-label={
-                orientation === 'portrait'
-                  ? t.inGameMenu.switchToLandscape
-                  : t.inGameMenu.switchToPortrait
-              }
-              title={
-                orientation === 'portrait'
-                  ? t.inGameMenu.switchToLandscape
-                  : t.inGameMenu.switchToPortrait
-              }
-              onClick={() => {
-                onToggleOrientation();
-                onClose();
-              }}
+              className="glass-dock-resume"
+              onClick={handleResume}
             >
-              {orientation === 'portrait' ? (
-                <RectangleHorizontal size={18} />
-              ) : (
-                <Smartphone size={18} />
-              )}
+              <Play size={17} fill="currentColor" />
+              <span>{t.v110.pauseMenu.resumeBtn}</span>
             </button>
-          </div>
-
-          <button
-            type="button"
-            className={paused ? 'glass-dock-play' : 'glass-dock-pause'}
-            aria-label={
-              paused ? t.inGameMenu.resumeGame : t.inGameMenu.pauseGame
-            }
-            title={paused ? t.inGameMenu.resumeGame : t.inGameMenu.pauseGame}
-            aria-pressed={paused}
-            onClick={onTogglePause}
-          >
-            {paused ? (
-              <Play size={22} fill="currentColor" />
-            ) : (
-              <Pause size={22} fill="currentColor" />
-            )}
-          </button>
-        </footer>
+          </footer>
+        )}
       </div>
     </dialog>
   );

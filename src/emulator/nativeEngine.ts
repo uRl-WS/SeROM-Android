@@ -223,6 +223,29 @@ export class NativeEmulatorEngine implements EmulatorEngine {
     };
   }
 
+  async applyCheats(cheats: { code: string; enabled: boolean }[]): Promise<void> {
+    if (!this.isRunning) return;
+    try {
+      await SeromEmulator.resetCheats();
+    } catch {
+      // Ignorer si indisponible
+    }
+    const active = cheats.filter(
+      (item) => item.enabled && item.code.trim().length > 0
+    );
+    for (let i = 0; i < active.length; i++) {
+      try {
+        await SeromEmulator.setCheat({
+          index: i,
+          enabled: true,
+          code: active[i].code,
+        });
+      } catch {
+        // Ignorer un code mal formaté sans couper la partie
+      }
+    }
+  }
+
   async captureAndShareScreenshotNative(fileName: string): Promise<void> {
     if (!this.isRunning) {
       throw new Error('Aucun jeu en cours.');

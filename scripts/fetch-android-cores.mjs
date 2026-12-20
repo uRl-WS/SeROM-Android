@@ -1,7 +1,7 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
  * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
- * @license UNLICENSED
+ * @license GPL-3.0-or-later
  *
  * Télécharge les 7 cœurs Libretro ARM64 (arm64-v8a) haute performance et
  * 100 % compatibles distribution commerciale Google Play Store, puis vérifie

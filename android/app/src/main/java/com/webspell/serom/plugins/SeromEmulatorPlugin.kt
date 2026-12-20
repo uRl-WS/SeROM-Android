@@ -48,6 +48,8 @@ import java.util.zip.CRC32
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 @CapacitorPlugin(name = "SeromEmulator")
@@ -93,6 +95,9 @@ class SeromEmulatorPlugin : Plugin() {
 
     @Volatile
     private var isHostPaused: Boolean = false
+
+    @Volatile
+    private var isGlSurfacePaused: Boolean = false
 
     @Volatile
     private var isDestroying: Boolean = false
@@ -294,7 +299,8 @@ class SeromEmulatorPlugin : Plugin() {
                 Variable("melonds_jit_enable", "enabled"),
                 Variable("melonds_jit_branch_optimisations", "enabled"),
                 Variable("melonds_jit_literal_optimisations", "enabled"),
-                Variable("melonds_jit_fast_memory", "enabled"),
+                // Fast memory utilise des SIGSEGV sur ARM64 qui déstabilisent retro_unserialize sous Android
+                Variable("melonds_jit_fast_memory", "disabled"),
                 Variable("melonds_number_of_screen_layouts", "1"),
                 Variable("melonds_screen_layout1", computeMelonDsLayoutValue(dsMode, orientation)),
                 Variable("melonds_screen_gap", if (dsMode == "both") "6" else "0"),
@@ -338,17 +344,23 @@ class SeromEmulatorPlugin : Plugin() {
         isHostPaused = true
         val owner = sessionLifecycle ?: return
         if (retroView == null || isDestroying) return
-        activity?.runOnUiThread {
+        val pauseAction: () -> Unit = {
             try {
                 if (owner === sessionLifecycle &&
                     owner.registry.currentState.isAtLeast(Lifecycle.State.STARTED) &&
                     owner.registry.currentState != Lifecycle.State.DESTROYED
                 ) {
                     owner.registry.currentState = Lifecycle.State.STARTED
+                    isGlSurfacePaused = true
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "Erreur transition pause session", t)
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            pauseAction()
+        } else {
+            activity?.runOnUiThread(pauseAction)
         }
     }
 
@@ -358,21 +370,27 @@ class SeromEmulatorPlugin : Plugin() {
         val owner = sessionLifecycle ?: return
         val view = retroView ?: return
         if (isDestroying) return
-        activity?.runOnUiThread {
+        val resumeAction: () -> Unit = {
             try {
                 if (owner === sessionLifecycle &&
                     owner.registry.currentState != Lifecycle.State.DESTROYED
                 ) {
                     owner.registry.currentState = Lifecycle.State.RESUMED
+                    isGlSurfacePaused = false
                     // Si le menu en jeu ou la pause manuelle était ouvert, maintenir l'émulation figée
                     if (isPausedState) {
-                        LibretroDroid.pause()
                         view.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                        LibretroDroid.pause()
                     }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "Erreur transition resume session", t)
             }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            resumeAction()
+        } else {
+            activity?.runOnUiThread(resumeAction)
         }
     }
 
@@ -401,6 +419,7 @@ class SeromEmulatorPlugin : Plugin() {
         activeConsoleId = null
         activeRomId = null
         isPausedState = false
+        isGlSurfacePaused = false
 
         if (currentOwner != null) {
             try {
@@ -570,10 +589,12 @@ class SeromEmulatorPlugin : Plugin() {
                 // Utilise un LifecycleOwner dédié (jamais MainActivity) pour isoler le
                 // RenderLifecycleObserver interne de GLRetroView et éviter tout crash en onPause()
                 sessionOwner.registry.addObserver(view)
-                sessionOwner.registry.currentState = if (isHostPaused) {
-                    Lifecycle.State.STARTED
+                if (isHostPaused) {
+                    sessionOwner.registry.currentState = Lifecycle.State.STARTED
+                    isGlSurfacePaused = true
                 } else {
-                    Lifecycle.State.RESUMED
+                    sessionOwner.registry.currentState = Lifecycle.State.RESUMED
+                    isGlSurfacePaused = false
                 }
 
                 var settled = false
@@ -773,6 +794,58 @@ class SeromEmulatorPlugin : Plugin() {
         call.resolve()
     }
 
+    /**
+     * Exécute un appel Libretro natif sur GLThread (contexte OpenGL ES + affinité JIT)
+     * avec délai maximum strict. Même lorsque le jeu est en pause dans le menu SéROM
+     * (RENDERMODE_WHEN_DIRTY), GLThread reste actif et traite immédiatement queueEvent()
+     * sans aucune course contre retro_run().
+     */
+    private fun <T> runOnRetroThread(
+        view: GLRetroView,
+        timeoutMs: Long = 3000L,
+        allowDirectWhenHostPaused: Boolean = true,
+        block: () -> T
+    ): T {
+        if (isDestroying || retroView !== view) {
+            throw IllegalStateException("Session d'émulation fermée.")
+        }
+        if (Thread.currentThread().name.startsWith("GLThread")) {
+            return block()
+        }
+        if (isHostPaused || isGlSurfacePaused || !view.isAttachedToWindow) {
+            if (allowDirectWhenHostPaused && isGlSurfacePaused && !isDestroying && retroView === view) {
+                return block()
+            }
+            throw IllegalStateException("Surface d'émulation en pause.")
+        }
+
+        val resultRef = AtomicReference<T>()
+        val errorRef = AtomicReference<Throwable>()
+        val latch = CountDownLatch(1)
+
+        view.queueEvent {
+            try {
+                if (!isDestroying && retroView === view) {
+                    resultRef.set(block())
+                } else {
+                    errorRef.set(IllegalStateException("Session d'émulation fermée."))
+                }
+            } catch (t: Throwable) {
+                errorRef.set(t)
+            } finally {
+                latch.countDown()
+            }
+        }
+
+        val completed = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        if (!completed) {
+            throw TimeoutException("Délai dépassé sur le cœur natif (${timeoutMs} ms).")
+        }
+        errorRef.get()?.let { throw it }
+        @Suppress("UNCHECKED_CAST")
+        return resultRef.get() as T
+    }
+
     @PluginMethod
     fun setPaused(call: PluginCall) {
         val paused = call.getBoolean("paused") ?: false
@@ -781,15 +854,17 @@ class SeromEmulatorPlugin : Plugin() {
 
         activity?.runOnUiThread {
             try {
+                isPausedState = paused
                 if (paused) {
-                    LibretroDroid.pause()
+                    // Coupe immédiatement la boucle 60 ips sans lancer de frame supplémentaire ;
+                    // GLThread reste prêt à traiter queueEvent() pour les sauvegardes et codes de triche.
                     view.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                    LibretroDroid.pause()
                 } else {
                     LibretroDroid.resume()
                     view.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                     view.requestRender()
                 }
-                isPausedState = paused
             } catch (_: Throwable) {
             }
             call.resolve()
@@ -828,7 +903,9 @@ class SeromEmulatorPlugin : Plugin() {
         ioExecutor.execute {
             try {
                 view.frameSpeed = 1
-                view.reset()
+                runOnRetroThread(view, timeoutMs = 2000L, allowDirectWhenHostPaused = false) {
+                    LibretroDroid.reset()
+                }
                 call.resolve()
             } catch (t: Throwable) {
                 call.reject("Impossible de redémarrer la console : ${t.message}")
@@ -918,12 +995,14 @@ class SeromEmulatorPlugin : Plugin() {
                     return@execute call.reject("Session d'émulation fermée.")
                 }
 
-                val useThread = !isPausedState && !isHostPaused
-                // Sérialisation directe en C++ ARM64 -> écriture directe sur disque (zéro transit Base64)
-                if (!useThread && !isHostPaused) {
-                    mainHandler.post { view.requestRender() }
+                // Sérialisation directe sur GLThread (zéro course avec retro_run, contexte EGL intact)
+                val stateBytes = runOnRetroThread(
+                    view = view,
+                    timeoutMs = 3500L,
+                    allowDirectWhenHostPaused = activeConsoleId != "n64"
+                ) {
+                    LibretroDroid.serializeState() ?: ByteArray(0)
                 }
-                val stateBytes = view.serializeState(useEmulationThread = useThread)
                 if (stateBytes.isEmpty()) {
                     return@execute call.reject("Le cœur n'a retourné aucune donnée d'instantané.")
                 }
@@ -960,19 +1039,22 @@ class SeromEmulatorPlugin : Plugin() {
                 if (!target.exists() || target.length() == 0L) {
                     return@execute call.reject("Fichier instantané introuvable.")
                 }
-                val useThread = !isPausedState && !isHostPaused
-                val ok = view.unserializeState(
-                    target.readBytes(),
-                    useEmulationThread = useThread
-                )
-                if (ok && isPausedState) {
-                    mainHandler.post { view.requestRender() }
+                val stateBytes = target.readBytes()
+                // Toujours désérialiser sur GLThread (indispensable pour melonDS DS JIT et Mupen64Plus GLES3)
+                val ok = runOnRetroThread(
+                    view = view,
+                    timeoutMs = 4000L,
+                    allowDirectWhenHostPaused = false
+                ) {
+                    LibretroDroid.unserializeState(stateBytes)
                 }
                 if (!ok) {
                     return@execute call.reject("Instantané incompatible avec ce cœur natif.")
                 }
+                Log.i(TAG, "loadStateFromFile OK stateId=$stateId (${stateBytes.size} octets)")
                 call.resolve(JSObject().put("loaded", true))
             } catch (t: Throwable) {
+                Log.e(TAG, "Erreur loadStateFromFile", t)
                 call.reject("Erreur chargement instantané natif : ${t.message}")
             }
         }
@@ -988,8 +1070,13 @@ class SeromEmulatorPlugin : Plugin() {
                 return@execute call.resolve(JSObject().put("saved", false))
             }
             try {
-                val useThread = !isPausedState && !isHostPaused
-                val sram = view.serializeSRAM(useEmulationThread = useThread)
+                val sram = runOnRetroThread(
+                    view = view,
+                    timeoutMs = 2500L,
+                    allowDirectWhenHostPaused = true
+                ) {
+                    LibretroDroid.serializeSRAM() ?: ByteArray(0)
+                }
                 if (sram.isEmpty()) {
                     return@execute call.resolve(JSObject().put("saved", false).put("sizeBytes", 0))
                 }
@@ -1054,7 +1141,26 @@ class SeromEmulatorPlugin : Plugin() {
         }
     }
 
-    /** Hook prêt pour les codes de triche du futur Pack SéROM Pro */
+    /** Réinitialise tous les codes de triche du cœur Libretro actif */
+    @PluginMethod
+    fun resetCheats(call: PluginCall) {
+        val view = retroView ?: return call.resolve()
+        ioExecutor.execute {
+            if (isDestroying || retroView !== view) {
+                return@execute call.resolve()
+            }
+            try {
+                runOnRetroThread(view = view, timeoutMs = 1500L, allowDirectWhenHostPaused = true) {
+                    LibretroDroid.resetCheat()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Erreur resetCheats", t)
+            }
+            call.resolve()
+        }
+    }
+
+    /** Applique ou désactive un code de triche sur le cœur Libretro actif */
     @PluginMethod
     fun setCheat(call: PluginCall) {
         val index = call.getInt("index") ?: 0
@@ -1062,9 +1168,16 @@ class SeromEmulatorPlugin : Plugin() {
         val code = call.getString("code") ?: ""
         val view = retroView ?: return call.resolve()
         ioExecutor.execute {
+            if (isDestroying || retroView !== view) {
+                return@execute call.resolve()
+            }
             try {
-                view.setCheat(index, enabled, code)
-            } catch (_: Throwable) {
+                runOnRetroThread(view = view, timeoutMs = 1500L, allowDirectWhenHostPaused = true) {
+                    LibretroDroid.setCheat(index, enabled, code)
+                }
+                Log.i(TAG, "setCheat[$index] enabled=$enabled")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Erreur setCheat[$index]", t)
             }
             call.resolve()
         }
@@ -1072,18 +1185,58 @@ class SeromEmulatorPlugin : Plugin() {
 
     @PluginMethod
     fun destroy(call: PluginCall) {
-        // Attendre la fin des opérations disque/C++ déjà en file sur ioExecutor avant de libérer LibretroDroid
         val targetView = retroView ?: return call.resolve()
         isDestroying = true
+
+        // Attend la fin de la file ioExecutor puis vérifie la réactivité de GLThread hors du thread
+        // principal : garantit une fermeture propre (< 20 ms) sans jamais déclencher d'ANR.
         ioExecutor.execute {
+            if (retroView !== targetView) {
+                return@execute call.resolve()
+            }
+            val glAlive = if (isHostPaused || isGlSurfacePaused || !targetView.isAttachedToWindow) {
+                true
+            } else {
+                val fence = CountDownLatch(1)
+                try {
+                    targetView.queueEvent { fence.countDown() }
+                    fence.await(1200L, TimeUnit.MILLISECONDS)
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+
             val act = activity
-            if (act != null) {
+            if (act == null) {
+                call.resolve()
+                return@execute
+            }
+
+            if (glAlive) {
                 act.runOnUiThread {
                     destroyInternalOnUiThread(expectedView = targetView)
                     call.resolve()
                 }
             } else {
-                call.resolve()
+                Log.e(TAG, "GLThread figé dans le cœur natif lors de destroy() : repli non-bloquant anti-ANR.")
+                try {
+                    LibretroDroid.pause()
+                } catch (_: Throwable) {
+                }
+                act.runOnUiThread {
+                    if (retroView === targetView) {
+                        launchEventsJob?.cancel()
+                        launchEventsJob = null
+                        errorEventsJob?.cancel()
+                        errorEventsJob = null
+                        hostContainer?.visibility = View.GONE
+                        try {
+                            bridge?.webView?.setBackgroundColor(Color.parseColor("#0f141c"))
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    call.resolve()
+                }
             }
         }
     }

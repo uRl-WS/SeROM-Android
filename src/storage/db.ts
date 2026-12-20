@@ -17,6 +17,7 @@ import type {
   AppSettings,
   BiosFileName,
   BiosStatus,
+  CheatEntry,
   ConsoleControlLayout,
   ConsoleId,
   OrientationMode,
@@ -28,7 +29,7 @@ import type {
 import { computeRomFingerprint, computeTitleHue } from '../utils/romParser';
 
 const DB_NAME = 'serom-vault-v1';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const STORE_ROMS = 'roms';
 const STORE_SRAM = 'sram';
@@ -36,6 +37,7 @@ const STORE_STATES = 'saveStates';
 const STORE_LAYOUTS = 'layouts';
 const STORE_META = 'meta';
 const STORE_BIOS = 'bios';
+const STORE_CHEATS = 'cheats';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   language: 'system',
@@ -49,6 +51,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fastForwardSpeed: 2,
   showKeyboardHints: true,
   autoFetchCovers: true,
+  minimalOpacity: 0.45,
+  hideTouchOnGamepad: true,
+  snapLayoutToGrid: false,
+  showTouchHitboxes: false,
 };
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -89,6 +95,10 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_BIOS)) {
         db.createObjectStore(STORE_BIOS, { keyPath: 'fileName' });
+      }
+      if (!db.objectStoreNames.contains(STORE_CHEATS)) {
+        const cheatsStore = db.createObjectStore(STORE_CHEATS, { keyPath: 'id' });
+        cheatsStore.createIndex('byRomId', 'romId', { unique: false });
       }
     };
 
@@ -403,6 +413,7 @@ export async function updateRomMetadata(
       | 'playTimeSeconds'
       | 'hasSram'
       | 'sramUpdatedAt'
+      | 'isFavorite'
       | 'preferredShell'
       | 'megaDrivePadMode'
       | 'n64RenderMode'
@@ -841,6 +852,58 @@ export async function savePreferredShell(
   shellId: ShellThemeId
 ): Promise<void> {
   await updateRomMetadata(romId, { preferredShell: shellId });
+}
+
+export async function toggleRomFavorite(
+  romId: string,
+  isFavorite: boolean
+): Promise<RomMetadata | null> {
+  return updateRomMetadata(romId, { isFavorite });
+}
+
+// --- Codes de triche par cartouche (stockage local IndexedDB, 100 % gratuit) ---
+
+export async function listCheats(romId: string): Promise<CheatEntry[]> {
+  const db = await openDatabase();
+  const items = await new Promise<CheatEntry[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_CHEATS, 'readonly');
+    const index = tx.objectStore(STORE_CHEATS).index('byRomId');
+    const req = index.getAll(IDBKeyRange.only(romId));
+    req.onsuccess = () => resolve((req.result as CheatEntry[]) ?? []);
+    req.onerror = () => reject(req.error ?? new Error('Erreur lecture codes de triche'));
+  });
+  return items.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function saveCheat(entry: CheatEntry): Promise<void> {
+  await runTx(STORE_CHEATS, 'readwrite', (s) => s.put(entry));
+  requestPersistentStorage();
+}
+
+export async function saveCheatsBulk(entries: CheatEntry[]): Promise<void> {
+  if (entries.length === 0) return;
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_CHEATS, 'readwrite');
+    const store = tx.objectStore(STORE_CHEATS);
+    for (const entry of entries) {
+      store.put(entry);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Erreur import codes de triche'));
+  });
+  requestPersistentStorage();
+}
+
+export async function deleteCheat(id: string): Promise<void> {
+  await runTx(STORE_CHEATS, 'readwrite', (s) => s.delete(id));
+}
+
+export async function disableAllCheats(romId: string): Promise<CheatEntry[]> {
+  const current = await listCheats(romId);
+  const updated = current.map((c) => ({ ...c, enabled: false }));
+  await saveCheatsBulk(updated);
+  return updated;
 }
 
 // --- Cache local (30 jours) des index de jaquettes libretro-thumbnails ---

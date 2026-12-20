@@ -2,6 +2,11 @@
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
  * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
  * @license GPL-3.0-or-later
+ *
+ * Décompression client Web uniquement via `7z-wasm` (7-Zip : GNU LGPL v2.1+ avec restriction unRAR).
+ * Conformément à la licence unRAR d'Alexander Roshal : le code unRAR inclus dans 7z-wasm ne peut pas
+ * être utilisé pour recréer l'algorithme de compression RAR ni développer un archiveur compatible RAR (WinRAR).
+ * Ce module est automatiquement exclu du build Android (`VITE_TARGET=android`).
  */
 
 import SevenZip from '7z-wasm';

@@ -272,6 +272,14 @@ export const SHELL_THEMES: ShellTheme[] = [
     swatchAccent: '#b8ff24',
     cssClass: 'shell-theme-obsidienne',
   },
+  {
+    id: 'minimal',
+    name: 'Minimale',
+    subtitle: 'Plein écran & boutons translucides',
+    swatchPrimary: 'linear-gradient(135deg, rgba(255,255,255,0.22), rgba(15,23,34,0.65))',
+    swatchAccent: '#4bf0c8',
+    cssClass: 'shell-theme-minimal',
+  },
 ];
 
 export function getShellTheme(id: ShellThemeId): ShellTheme {

@@ -1,0 +1,869 @@
+/**
+ * @author Thomas Perrot <thomas.perrot35@gmail.com>
+ * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @license GPL-3.0-or-later
+ */
+
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  ArrowRight,
+  ExternalLink,
+  Globe,
+  Menu,
+  Moon,
+  Play,
+  Smartphone,
+  Sun,
+  X,
+} from 'lucide-react';
+import { SHELL_THEMES } from '../data/shells';
+import { useI18n } from '../i18n';
+import type {
+  AppLanguage,
+  ColorSchemePreference,
+  ShellThemeId,
+} from '../types/serom';
+import { BrandLogo } from './BrandLogo';
+
+/**
+ * URL publique Google Play Store à renseigner dès la publication.
+ * Tant qu'elle vaut null, le bouton principal indique « Bientôt sur Google Play ».
+ */
+export const GOOGLE_PLAY_URL: string | null =
+  'https://play.google.com/store/apps/details?id=com.webspell.serom';
+export const WEBSPELL_PRIVACY_URL =
+  'https://webspell.fr/politique-confidentialite';
+export const WEBSPELL_LEGAL_URL = 'https://webspell.fr/mentions-legales';
+
+type PreviewConsoleMode = 'n64' | 'ds';
+
+interface WebLandingPageProps {
+  colorScheme: ColorSchemePreference;
+  language: AppLanguage;
+  onChangeColorScheme: (scheme: ColorSchemePreference) => void;
+  onChangeLanguage: (language: AppLanguage) => void;
+  onOpenWebEmulator: () => void;
+}
+
+function GooglePlayGlyph({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="landing-playstore-glyph"
+    >
+      <path
+        d="M3.609 1.814L13.792 12 3.61 22.186a1.57 1.57 0 0 1-.61-1.244V3.058c0-.496.23-.94.609-1.244z"
+        fill="#00D2FF"
+      />
+      <path
+        d="M17.207 8.585L13.792 12l3.415 3.415 3.854-2.186c.752-.427.752-1.509 0-1.936l-3.854-2.708z"
+        fill="#FFCE00"
+      />
+      <path
+        d="M3.61 22.186L13.792 12l3.415 3.415-11.98 6.803a1.56 1.56 0 0 1-1.617-.032z"
+        fill="#FF3A44"
+      />
+      <path
+        d="M17.207 8.585L5.227 1.782a1.56 1.56 0 0 0-1.618.032L13.792 12l3.415-3.415z"
+        fill="#00E676"
+      />
+    </svg>
+  );
+}
+
+function PreviewArrowGlyph({ dir }: { dir: 'up' | 'right' | 'down' | 'left' }) {
+  const rotation =
+    dir === 'up' ? 0 : dir === 'right' ? 90 : dir === 'down' ? 180 : 270;
+  return (
+    <svg
+      className="landing-c-arrow"
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+      style={{ transform: `rotate(${rotation}deg)` }}
+    >
+      <path
+        d="M10 3L17.4 15.6H2.6L10 3Z"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Page de garde Web SéROM : présente l'application Android native (9 consoles,
+ * 60 ips ARM64, N64 3D, 6 coques) dans l'identité visuelle exacte de l'émulateur,
+ * explique honnêtement les limites du navigateur et donne accès à l'émulateur Web léger.
+ */
+export function WebLandingPage({
+  colorScheme,
+  language,
+  onChangeColorScheme,
+  onChangeLanguage,
+  onOpenWebEmulator,
+}: WebLandingPageProps) {
+  const { t, lang } = useI18n();
+  const [previewShell, setPreviewShell] = useState<ShellThemeId>('obsidienne');
+  const [previewMode, setPreviewMode] = useState<PreviewConsoleMode>('n64');
+  const [scrolled, setScrolled] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  });
+  const [stickActive, setStickActive] = useState(false);
+  const [pressedKey, setPressedKey] = useState<string | null>(null);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const stickRef = useRef<HTMLDivElement>(null);
+  const stickPointerRef = useRef<number | null>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setVideoPlaying(false);
+  }, [lang]);
+
+  useEffect(() => {
+    const syncScroll = () => {
+      setScrolled(window.scrollY > 10);
+    };
+    syncScroll();
+    window.addEventListener('scroll', syncScroll, { passive: true });
+
+    const sentinel = sentinelRef.current;
+    let observer: IntersectionObserver | null = null;
+    if (sentinel && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          setScrolled(!entries[0].isIntersecting || window.scrollY > 10);
+        },
+        { threshold: 0 }
+      );
+      observer.observe(sentinel);
+    }
+
+    return () => {
+      window.removeEventListener('scroll', syncScroll);
+      observer?.disconnect();
+    };
+  }, []);
+
+  const isDarkActive =
+    colorScheme === 'dark' ||
+    (colorScheme === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+  const handleToggleTheme = () => {
+    onChangeColorScheme(isDarkActive ? 'light' : 'dark');
+  };
+
+  const handleToggleLang = () => {
+    const current = language === 'system' ? lang : language;
+    onChangeLanguage(current === 'fr' ? 'en' : 'fr');
+  };
+
+  const updateStickFromPoint = (clientX: number, clientY: number) => {
+    const el = stickRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    let dx = clientX - (rect.left + rect.width / 2);
+    let dy = clientY - (rect.top + rect.height / 2);
+    const maxTravel = 24;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxTravel) {
+      dx = (dx / dist) * maxTravel;
+      dy = (dy / dist) * maxTravel;
+    }
+    setStickOffset({ x: dx, y: dy });
+  };
+
+  const handleStickDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    stickPointerRef.current = e.pointerId;
+    setStickActive(true);
+    updateStickFromPoint(e.clientX, e.clientY);
+  };
+
+  const handleStickMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (stickPointerRef.current !== e.pointerId) return;
+    e.preventDefault();
+    updateStickFromPoint(e.clientX, e.clientY);
+  };
+
+  const handleStickUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (stickPointerRef.current !== e.pointerId) return;
+    stickPointerRef.current = null;
+    setStickActive(false);
+    setStickOffset({ x: 0, y: 0 });
+  };
+
+  const activeShellObj =
+    SHELL_THEMES.find((s) => s.id === previewShell) ?? SHELL_THEMES[5];
+
+  const horizonShiftX = (stickOffset.x / 24) * 14;
+  const horizonShiftY = (stickOffset.y / 24) * 8;
+
+  const tableLabelVars = {
+    '--col-label-android': `"${t.landing.compareColAndroid}"`,
+    '--col-label-web': `"${t.landing.compareColWeb}"`,
+  } as CSSProperties;
+
+  return (
+    <div className="landing-page">
+      <div ref={sentinelRef} className="landing-scroll-sentinel" aria-hidden="true" />
+
+      <header className={`landing-header ${scrolled ? 'is-scrolled' : ''}`}>
+        <div className="landing-header-inner">
+          <a href="#top" className="landing-brand" aria-label="SéROM">
+            <BrandLogo />
+          </a>
+
+          <nav className="landing-nav" aria-label={t.landing.navAria}>
+            <ul className="landing-nav-links">
+              <li>
+                <a href="#consoles">{t.landing.navConsoles}</a>
+              </li>
+              <li>
+                <a href="#comparatif">{t.landing.navCompare}</a>
+              </li>
+              <li>
+                <a
+                  href={WEBSPELL_PRIVACY_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t.landing.navPrivacy}
+                </a>
+              </li>
+            </ul>
+
+            <div className="landing-nav-actions">
+              <button
+                type="button"
+                className="landing-icon-btn"
+                onClick={handleToggleLang}
+                aria-label={lang === 'fr' ? 'Switch to English' : 'Passer en français'}
+                title={lang === 'fr' ? 'English' : 'Français'}
+              >
+                <Globe size={16} />
+                <span>{lang.toUpperCase()}</span>
+              </button>
+
+              <button
+                type="button"
+                className="landing-icon-btn"
+                onClick={handleToggleTheme}
+                aria-label={isDarkActive ? t.settings.themeLight : t.settings.themeDark}
+              >
+                {isDarkActive ? <Sun size={16} /> : <Moon size={16} />}
+              </button>
+
+              <button
+                type="button"
+                className="landing-nav-web-btn"
+                onClick={onOpenWebEmulator}
+              >
+                <Play size={14} fill="currentColor" />
+                <span>{t.landing.navOpenWeb}</span>
+              </button>
+
+              <button
+                type="button"
+                className="landing-mobile-menu-btn"
+                aria-expanded={mobileNavOpen}
+                aria-controls="landing-mobile-drawer"
+                aria-label={t.landing.menuButtonLabel}
+                onClick={() => setMobileNavOpen((prev) => !prev)}
+              >
+                {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
+              </button>
+            </div>
+          </nav>
+        </div>
+
+        {mobileNavOpen && (
+          <div id="landing-mobile-drawer" className="landing-mobile-drawer">
+            <a href="#consoles" onClick={() => setMobileNavOpen(false)}>
+              {t.landing.navConsoles}
+            </a>
+            <a href="#comparatif" onClick={() => setMobileNavOpen(false)}>
+              {t.landing.navCompare}
+            </a>
+            <a
+              href={WEBSPELL_PRIVACY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              {t.landing.navPrivacy}
+            </a>
+            <button
+              type="button"
+              className="landing-drawer-web-btn"
+              onClick={() => {
+                setMobileNavOpen(false);
+                onOpenWebEmulator();
+              }}
+            >
+              <Play size={15} fill="currentColor" />
+              <span>{t.landing.navOpenWeb}</span>
+            </button>
+          </div>
+        )}
+      </header>
+
+      <main id="top" className="landing-main">
+        {/* Hero monumental centré + scène console interactive SéROM */}
+        <section className="landing-hero">
+          <div className="landing-hero-copy">
+            <h1 className="landing-hero-title">{t.landing.heroTitle}</h1>
+            <p className="landing-hero-subtitle">{t.landing.heroSubtitle}</p>
+
+            <div className="landing-hero-actions">
+              {GOOGLE_PLAY_URL ? (
+                <a
+                  href={GOOGLE_PLAY_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="landing-cta-primary"
+                >
+                  <GooglePlayGlyph size={18} />
+                  <span>{t.landing.ctaAndroidReady}</span>
+                </a>
+              ) : (
+                <a href="#comparatif" className="landing-cta-primary">
+                  <Smartphone size={18} />
+                  <span>{t.landing.ctaAndroidComing}</span>
+                </a>
+              )}
+
+              <button
+                type="button"
+                className="landing-cta-secondary"
+                onClick={onOpenWebEmulator}
+              >
+                <span>{t.landing.ctaTryWeb}</span>
+                <ArrowRight size={16} />
+              </button>
+            </div>
+          </div>
+
+          {/* Scène interactive reproduisant la vraie coque SéROM */}
+          <div className="landing-stage">
+            <div className="landing-stage-controls">
+              <div
+                className="landing-mode-segmented"
+                role="tablist"
+                aria-label={t.landing.navConsoles}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={previewMode === 'n64'}
+                  className="landing-mode-tab"
+                  onClick={() => setPreviewMode('n64')}
+                >
+                  {t.landing.stageModeN64}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={previewMode === 'ds'}
+                  className="landing-mode-tab"
+                  onClick={() => setPreviewMode('ds')}
+                >
+                  {t.landing.stageModeDs}
+                </button>
+              </div>
+
+              <div
+                className="landing-shell-picker"
+                role="radiogroup"
+                aria-label={t.landing.stageShellAria}
+              >
+                {SHELL_THEMES.map((theme) => {
+                  const selected = theme.id === previewShell;
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      aria-label={t.shells[theme.id]}
+                      title={t.shells[theme.id]}
+                      className={`landing-shell-swatch ${selected ? 'is-selected' : ''}`}
+                      onClick={() => setPreviewShell(theme.id)}
+                    >
+                      <span
+                        className="landing-shell-dot"
+                        style={{
+                          background: theme.swatchPrimary,
+                          boxShadow: `inset 0 0 0 2px ${theme.swatchAccent}`,
+                        }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="landing-device-stage">
+              <div
+                className={`landing-phone-frame ${activeShellObj.cssClass} ${
+                  previewMode === 'ds' ? 'is-ds-preview' : 'is-n64-preview'
+                }`}
+              >
+                {previewMode === 'n64' ? (
+                  <>
+                    <div className="landing-bezel">
+                      <div className="landing-screen-43">
+                        <svg
+                          className="landing-retro-scene"
+                          viewBox="0 0 320 240"
+                          aria-hidden="true"
+                        >
+                          <defs>
+                            <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#091321" />
+                              <stop offset="65%" stopColor="#12273f" />
+                              <stop offset="100%" stopColor="#1b3a4a" />
+                            </linearGradient>
+                            <linearGradient id="groundGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#0e2a2c" />
+                              <stop offset="100%" stopColor="#071117" />
+                            </linearGradient>
+                          </defs>
+                          <rect width="320" height="145" fill="url(#skyGrad)" />
+                          <rect y="145" width="320" height="95" fill="url(#groundGrad)" />
+                          <circle
+                            cx={236 - horizonShiftX * 0.6}
+                            cy={62 - horizonShiftY * 0.4}
+                            r="24"
+                            fill="#c7ff2b"
+                            opacity="0.88"
+                          />
+                          <polygon
+                            points={`${10 - horizonShiftX},145 ${78 - horizonShiftX},88 ${146 - horizonShiftX},145`}
+                            fill="#163042"
+                          />
+                          <polygon
+                            points={`${110 - horizonShiftX * 1.2},145 ${192 - horizonShiftX * 1.2},74 ${274 - horizonShiftX * 1.2},145`}
+                            fill="#1d3f50"
+                          />
+                          <g
+                            stroke="#00d2b4"
+                            strokeOpacity="0.4"
+                            strokeWidth="1"
+                          >
+                            <line x1="0" y1="158" x2="320" y2="158" />
+                            <line x1="0" y1="176" x2="320" y2="176" />
+                            <line x1="0" y1="202" x2="320" y2="202" />
+                            <line x1={160 - horizonShiftX * 1.5} y1="145" x2="20" y2="240" />
+                            <line x1={160 - horizonShiftX * 1.5} y1="145" x2="105" y2="240" />
+                            <line x1={160 - horizonShiftX * 1.5} y1="145" x2="215" y2="240" />
+                            <line x1={160 - horizonShiftX * 1.5} y1="145" x2="300" y2="240" />
+                          </g>
+                          <g
+                            transform={`translate(${160 + horizonShiftX * 1.6}, ${166 + horizonShiftY * 1.2})`}
+                          >
+                            <polygon
+                              points="0,-16 14,10 0,4 -14,10"
+                              fill="#c7ff2b"
+                              stroke="#0b1318"
+                              strokeWidth="2"
+                            />
+                          </g>
+                        </svg>
+                        <span className="landing-screen-hud">60 FPS · GLES 3</span>
+                      </div>
+                      <span className="landing-bezel-caption">
+                        {t.consoles.n64.bezelCaption}
+                      </span>
+                    </div>
+
+                    <div className="landing-n64-shoulders">
+                      <button
+                        type="button"
+                        className={`landing-sh-btn is-l ${pressedKey === 'L' ? 'is-pressed' : ''}`}
+                        onPointerDown={() => setPressedKey('L')}
+                        onPointerUp={() => setPressedKey(null)}
+                        onPointerLeave={() => setPressedKey(null)}
+                      >
+                        L
+                      </button>
+                      <button
+                        type="button"
+                        className={`landing-sh-btn is-r ${pressedKey === 'R' ? 'is-pressed' : ''}`}
+                        onPointerDown={() => setPressedKey('R')}
+                        onPointerUp={() => setPressedKey(null)}
+                        onPointerLeave={() => setPressedKey(null)}
+                      >
+                        R
+                      </button>
+                    </div>
+
+                    <div className="landing-n64-deck">
+                      <div className="landing-n64-col">
+                        <div
+                          ref={stickRef}
+                          className={`landing-stick-well ${stickActive ? 'is-active' : ''}`}
+                          onPointerDown={handleStickDown}
+                          onPointerMove={handleStickMove}
+                          onPointerUp={handleStickUp}
+                          onPointerCancel={handleStickUp}
+                          aria-label={t.player.analogStickAria}
+                        >
+                          <span className="landing-stick-track" aria-hidden="true" />
+                          <span className="landing-stick-tick is-n" aria-hidden="true" />
+                          <span className="landing-stick-tick is-s" aria-hidden="true" />
+                          <span className="landing-stick-tick is-w" aria-hidden="true" />
+                          <span className="landing-stick-tick is-e" aria-hidden="true" />
+                          <div
+                            className={`landing-stick-knob ${stickActive ? 'is-active' : ''}`}
+                            style={{
+                              transform: `translate(${stickOffset.x.toFixed(1)}px, ${stickOffset.y.toFixed(1)}px)`,
+                            }}
+                          >
+                            <span className="landing-stick-dish">
+                              <span className="landing-stick-dot" />
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="landing-dpad" aria-hidden="true">
+                          <span className="landing-dpad-arm is-v" />
+                          <span className="landing-dpad-arm is-h" />
+                          <span className="landing-dpad-center" />
+                        </div>
+                      </div>
+
+                      <div className="landing-n64-mid">
+                        <span className="landing-mid-menu" aria-hidden="true">
+                          <Menu size={11} />
+                        </span>
+                        <span className="landing-mid-start" aria-hidden="true" />
+                      </div>
+
+                      <div className="landing-n64-col">
+                        <div className="landing-zba-cluster">
+                          <button
+                            type="button"
+                            className={`landing-neon-btn is-z ${pressedKey === 'Z' ? 'is-pressed' : ''}`}
+                            onPointerDown={() => setPressedKey('Z')}
+                            onPointerUp={() => setPressedKey(null)}
+                            onPointerLeave={() => setPressedKey(null)}
+                          >
+                            Z
+                          </button>
+                          <button
+                            type="button"
+                            className={`landing-neon-btn is-b ${pressedKey === 'B' ? 'is-pressed' : ''}`}
+                            onPointerDown={() => setPressedKey('B')}
+                            onPointerUp={() => setPressedKey(null)}
+                            onPointerLeave={() => setPressedKey(null)}
+                          >
+                            B
+                          </button>
+                          <button
+                            type="button"
+                            className={`landing-neon-btn is-a ${pressedKey === 'A' ? 'is-pressed' : ''}`}
+                            onPointerDown={() => setPressedKey('A')}
+                            onPointerUp={() => setPressedKey(null)}
+                            onPointerLeave={() => setPressedKey(null)}
+                          >
+                            A
+                          </button>
+                        </div>
+
+                        <div className="landing-c-cluster">
+                          {(['up', 'down', 'left', 'right'] as const).map((dir) => (
+                            <button
+                              key={dir}
+                              type="button"
+                              className={`landing-c-btn is-${dir} ${
+                                pressedKey === `C-${dir}` ? 'is-pressed' : ''
+                              }`}
+                              aria-label={`C ${dir}`}
+                              onPointerDown={() => setPressedKey(`C-${dir}`)}
+                              onPointerUp={() => setPressedKey(null)}
+                              onPointerLeave={() => setPressedKey(null)}
+                            >
+                              <PreviewArrowGlyph dir={dir} />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="landing-ds-screens">
+                      <div className="landing-ds-pane">
+                        <svg
+                          className="landing-retro-scene"
+                          viewBox="0 0 256 192"
+                          aria-hidden="true"
+                        >
+                          <rect width="256" height="192" fill="#0d1726" />
+                          <rect x="20" y="24" width="216" height="92" rx="8" fill="#13253a" />
+                          <circle cx="128" cy="70" r="22" fill="#00d2b4" opacity="0.25" />
+                          <polygon points="128,46 146,84 110,84" fill="#c7ff2b" />
+                          <rect x="38" y="134" width="180" height="10" rx="5" fill="#1e354f" />
+                          <rect x="38" y="134" width="124" height="10" rx="5" fill="#00d2b4" />
+                        </svg>
+                      </div>
+                      <div className="landing-ds-pane is-touch">
+                        <svg
+                          className="landing-retro-scene"
+                          viewBox="0 0 256 192"
+                          aria-hidden="true"
+                        >
+                          <rect width="256" height="192" fill="#0a121e" />
+                          <g fill="#16273c" stroke="#00d2b4" strokeOpacity="0.35">
+                            <rect x="24" y="26" width="96" height="60" rx="10" />
+                            <rect x="136" y="26" width="96" height="60" rx="10" />
+                            <rect x="24" y="102" width="96" height="60" rx="10" />
+                            <rect x="136" y="102" width="96" height="60" rx="10" />
+                          </g>
+                          <circle cx="72" cy="56" r="12" fill="#c7ff2b" opacity="0.85" />
+                        </svg>
+                      </div>
+                    </div>
+
+                    <div className="landing-n64-shoulders">
+                      <span className="landing-sh-btn is-l">L</span>
+                      <span className="landing-sh-btn is-r">R</span>
+                    </div>
+
+                    <div className="landing-ds-controls">
+                      <div className="landing-dpad is-large" aria-hidden="true">
+                        <span className="landing-dpad-arm is-v" />
+                        <span className="landing-dpad-arm is-h" />
+                        <span className="landing-dpad-center" />
+                      </div>
+                      <div className="landing-diamond" aria-hidden="true">
+                        <span className="landing-dia-btn is-x">X</span>
+                        <span className="landing-dia-btn is-y">Y</span>
+                        <span className="landing-dia-btn is-a">A</span>
+                        <span className="landing-dia-btn is-b">B</span>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <p className="landing-stage-caption">
+              {t.landing.stageHint} ({t.shells[previewShell]}) · {t.landing.stagePlayNote}
+            </p>
+          </div>
+        </section>
+
+        {/* Section 2 : Vidéo de démonstration 60 ips auto-hébergée (zéro traceur) */}
+        <section id="demo" className="landing-section landing-demo-section">
+          <div className="landing-section-head landing-demo-head">
+            <h2 className="landing-section-title">{t.landing.demoTitle}</h2>
+            <p className="landing-section-copy">{t.landing.demoSubtitle}</p>
+          </div>
+
+          <div className="landing-demo-frame">
+            {videoPlaying ? (
+              <video
+                key={lang}
+                className="landing-demo-video"
+                src={lang === 'fr' ? '/media/promo-fr.mp4' : '/media/promo-en.mp4'}
+                poster={lang === 'fr' ? '/og-serom.jpg' : '/media/poster-en.jpg'}
+                controls
+                autoPlay
+                playsInline
+                preload="metadata"
+              />
+            ) : (
+              <button
+                type="button"
+                className="landing-demo-poster-btn"
+                aria-label={t.landing.demoPlayAria}
+                onClick={() => setVideoPlaying(true)}
+              >
+                <img
+                  src={lang === 'fr' ? '/og-serom.jpg' : '/media/poster-en.jpg'}
+                  alt={t.landing.demoTitle}
+                  className="landing-demo-poster-img"
+                  loading="lazy"
+                  width={1200}
+                  height={630}
+                />
+                <span className="landing-demo-scrim" aria-hidden="true" />
+                <span className="landing-demo-play" aria-hidden="true">
+                  <Play size={28} fill="currentColor" />
+                </span>
+                <span className="landing-demo-badge">{t.landing.demoBadge}</span>
+              </button>
+            )}
+          </div>
+
+          <p className="landing-demo-caption">{t.landing.demoCaption}</p>
+        </section>
+
+        {/* Section 3 : 9 consoles en grille architecturale */}
+        <section id="consoles" className="landing-section">
+          <div className="landing-section-head">
+            <h2 className="landing-section-title">{t.landing.consolesTitle}</h2>
+            <p className="landing-section-copy">{t.landing.consolesIntro}</p>
+          </div>
+
+          <div className="landing-consoles-grid">
+            {t.landing.consoleItems.map((item) => (
+              <article key={item.code} className="landing-console-row">
+                <div className="landing-console-head">
+                  <span className="landing-console-code">{item.code}</span>
+                  <h3 className="landing-console-name">{item.name}</h3>
+                </div>
+                <p className="landing-console-detail">{item.detail}</p>
+                {item.androidOnly && (
+                  <p className="landing-console-note">
+                    {t.landing.consolesAndroidOnlyNote}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* Section 3 : Points forts éditoriaux */}
+        <section className="landing-section landing-section-tinted">
+          <div className="landing-section-head">
+            <h2 className="landing-section-title">{t.landing.featuresTitle}</h2>
+          </div>
+
+          <div className="landing-features-grid">
+            {t.landing.features.map((feat) => (
+              <div key={feat.title} className="landing-feature-item">
+                <h3 className="landing-feature-title">{feat.title}</h3>
+                <p className="landing-feature-body">{feat.body}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Section 4 : Comparatif honnête Android vs Web (responsive-table sémantique) */}
+        <section id="comparatif" className="landing-section">
+          <div className="landing-section-head">
+            <h2 className="landing-section-title">{t.landing.compareTitle}</h2>
+            <p className="landing-section-copy">{t.landing.compareIntro}</p>
+          </div>
+
+          <div
+            tabIndex={0}
+            role="region"
+            aria-labelledby="serom-compare-caption"
+            className="landing-table-wrapper"
+          >
+            <table className="landing-compare-table" style={tableLabelVars}>
+              <caption id="serom-compare-caption" className="sr-only">
+                {t.landing.compareCaption}
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">{t.landing.compareColCriterion}</th>
+                  <th scope="col" className="is-android-col">
+                    {t.landing.compareColAndroid}
+                  </th>
+                  <th scope="col">{t.landing.compareColWeb}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {t.landing.compareRows.map((row) => (
+                  <tr key={row.criterion}>
+                    <th scope="row">{row.criterion}</th>
+                    <td className="is-android-cell">{row.android}</td>
+                    <td className="is-web-cell">{row.web}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Section 5 : Appel à l'action final */}
+        <section className="landing-section landing-closing">
+          <h2 className="landing-section-title">{t.landing.closingTitle}</h2>
+          <p className="landing-section-copy">{t.landing.closingBody}</p>
+          <div className="landing-closing-actions">
+            {GOOGLE_PLAY_URL && (
+              <a
+                href={GOOGLE_PLAY_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="landing-cta-primary"
+              >
+                <GooglePlayGlyph size={18} />
+                <span>{t.landing.ctaAndroidReady}</span>
+              </a>
+            )}
+            <button
+              type="button"
+              className={
+                GOOGLE_PLAY_URL ? 'landing-cta-secondary' : 'landing-cta-primary'
+              }
+              onClick={onOpenWebEmulator}
+            >
+              <Play size={16} fill="currentColor" />
+              <span>{t.landing.closingWebLink}</span>
+            </button>
+          </div>
+        </section>
+      </main>
+
+      <footer className="landing-footer">
+        <div className="landing-footer-inner">
+          <div className="landing-footer-brand">
+            <BrandLogo />
+          </div>
+          <p className="landing-footer-note">{t.landing.footerNote}</p>
+          <div className="landing-footer-links">
+            <button
+              type="button"
+              className="landing-footer-link"
+              onClick={onOpenWebEmulator}
+            >
+              {t.landing.footerWebApp}
+            </button>
+            <a
+              href={WEBSPELL_LEGAL_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="landing-footer-link"
+            >
+              <span>{t.landing.footerLegal}</span>
+              <ExternalLink size={13} aria-hidden="true" />
+            </a>
+            <a
+              href={WEBSPELL_PRIVACY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="landing-footer-link"
+            >
+              <span>{t.landing.footerPrivacy}</span>
+              <ExternalLink size={13} aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+        <p className="landing-footer-disclaimer">{t.landing.footerDisclaimer}</p>
+      </footer>
+    </div>
+  );
+}

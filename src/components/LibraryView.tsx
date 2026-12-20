@@ -12,8 +12,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  ArrowUpDown,
+  ChevronDown,
+  Gamepad2,
   Grid3x3,
-  Info,
+  HelpCircle,
   LayoutGrid,
   List,
   MoreHorizontal,
@@ -23,9 +26,12 @@ import {
   Search,
   Settings,
   Smartphone,
+  Star,
   Upload,
+  X,
 } from 'lucide-react';
 import { CONSOLES, CONSOLE_LIST } from '../data/shells';
+import { useConnectedGamepads } from '../hooks/useConnectedGamepads';
 import { useI18n } from '../i18n';
 import { isNativeAndroid } from '../platform/nativeBridge';
 import type { ConsoleId, RomMetadata } from '../types/serom';
@@ -46,13 +52,21 @@ interface LibraryViewProps {
   onOpenOptions: (rom: RomMetadata) => void;
   onOpenSettings: () => void;
   onOpenConsolesInfo: () => void;
+  onOpenFaq?: () => void;
+  onOpenGamepad?: () => void;
   onBackToOverview?: () => void;
 }
 
 type ConsoleFilter = 'all' | ConsoleId;
 type LibraryViewMode = 'grid' | 'compact' | 'list';
+type LibrarySortMode = 'recent' | 'alpha' | 'mostPlayed';
 
 const VIEW_MODE_ORDER: readonly LibraryViewMode[] = ['grid', 'compact', 'list'];
+const SORT_MODE_ORDER: readonly LibrarySortMode[] = [
+  'recent',
+  'alpha',
+  'mostPlayed',
+];
 
 function readInitialViewMode(): LibraryViewMode {
   try {
@@ -64,6 +78,18 @@ function readInitialViewMode(): LibraryViewMode {
     // Ignorer si localStorage est indisponible
   }
   return 'grid';
+}
+
+function readInitialSortMode(): LibrarySortMode {
+  try {
+    const saved = localStorage.getItem('serom-library-sort');
+    if (saved === 'recent' || saved === 'alpha' || saved === 'mostPlayed') {
+      return saved;
+    }
+  } catch {
+    // Ignorer si localStorage est indisponible
+  }
+  return 'recent';
 }
 
 export function LibraryView({
@@ -78,17 +104,34 @@ export function LibraryView({
   onOpenOptions,
   onOpenSettings,
   onOpenConsolesInfo,
+  onOpenFaq,
+  onOpenGamepad,
   onBackToOverview,
 }: LibraryViewProps) {
   const { t, formatDuration } = useI18n();
   const isAndroid = isNativeAndroid();
+  const { count: connectedGamepadsCount } = useConnectedGamepads();
   const platformConsoles = useMemo(
     () => (isAndroid ? CONSOLE_LIST : CONSOLE_LIST.filter((c) => !c.androidOnly)),
     [isAndroid]
   );
+
   const [filter, setFilter] = useState<ConsoleFilter>('all');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [viewMode, setViewMode] = useState<LibraryViewMode>(readInitialViewMode);
+  const [sortMode, setSortMode] = useState<LibrarySortMode>(readInitialSortMode);
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [consolePickerOpen, setConsolePickerOpen] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const consolePickerRef = useRef<HTMLDivElement>(null);
+  const dragDepthRef = useRef(0);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
 
   const viewModeMeta: Record<
     LibraryViewMode,
@@ -97,6 +140,12 @@ export function LibraryView({
     grid: { label: t.library.viewGrid, nextTitle: t.library.viewNextCompact },
     compact: { label: t.library.viewCompact, nextTitle: t.library.viewNextList },
     list: { label: t.library.viewList, nextTitle: t.library.viewNextGrid },
+  };
+
+  const sortModeLabel: Record<LibrarySortMode, string> = {
+    recent: t.v110.sortRecent,
+    alpha: t.v110.sortAlpha,
+    mostPlayed: t.v110.sortMostPlayed,
   };
 
   const handleCycleViewMode = () => {
@@ -114,12 +163,57 @@ export function LibraryView({
     });
     triggerHaptic(hapticsEnabled, 8);
   };
-  const [isDragging, setIsDragging] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const dragDepthRef = useRef(0);
-  const longPressTimerRef = useRef<number | null>(null);
-  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressTriggeredRef = useRef(false);
+
+  const handleCycleSortMode = () => {
+    setSortMode((prev) => {
+      const next =
+        SORT_MODE_ORDER[
+          (SORT_MODE_ORDER.indexOf(prev) + 1) % SORT_MODE_ORDER.length
+        ];
+      try {
+        localStorage.setItem('serom-library-sort', next);
+      } catch {
+        // Ignorer
+      }
+      return next;
+    });
+    triggerHaptic(hapticsEnabled, 8);
+  };
+
+  const handleToggleSearch = () => {
+    if (searchOpen) {
+      setQuery('');
+      setSearchOpen(false);
+    } else {
+      setSearchOpen(true);
+      window.requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+    }
+    triggerHaptic(hapticsEnabled, 6);
+  };
+
+  // Ferme le sélecteur de consoles étendu au clic extérieur ou Échap
+  useEffect(() => {
+    if (!consolePickerOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        consolePickerRef.current &&
+        !consolePickerRef.current.contains(e.target as Node)
+      ) {
+        setConsolePickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConsolePickerOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [consolePickerOpen]);
 
   const cancelLongPress = () => {
     if (longPressTimerRef.current !== null) {
@@ -245,12 +339,33 @@ export function LibraryView({
 
   const filteredRoms = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return roms.filter((rom) => {
+    const list = roms.filter((rom) => {
       if (filter !== 'all' && rom.consoleId !== filter) return false;
-      if (normalized && !rom.title.toLowerCase().includes(normalized)) return false;
+      if (favoritesOnly && !rom.isFavorite) return false;
+      if (normalized && !rom.title.toLowerCase().includes(normalized)) {
+        return false;
+      }
       return true;
     });
-  }, [roms, filter, query]);
+
+    return [...list].sort((a, b) => {
+      if (sortMode === 'alpha') {
+        return a.title.localeCompare(b.title, undefined, {
+          sensitivity: 'base',
+        });
+      }
+      if (sortMode === 'mostPlayed') {
+        if (b.playTimeSeconds !== a.playTimeSeconds) {
+          return b.playTimeSeconds - a.playTimeSeconds;
+        }
+        return (b.lastPlayedAt ?? b.addedAt) - (a.lastPlayedAt ?? a.addedAt);
+      }
+      // Par défaut : Récents (dernière partie ou ajout récent)
+      const timeA = a.lastPlayedAt ?? a.addedAt;
+      const timeB = b.lastPlayedAt ?? b.addedAt;
+      return timeB - timeA;
+    });
+  }, [roms, filter, favoritesOnly, query, sortMode]);
 
   const triggerFilePicker = () => {
     if (onPickNativeRoms) {
@@ -259,6 +374,29 @@ export function LibraryView({
     }
     fileInputRef.current?.click();
   };
+
+  const hasMultipleConsoles = availableConsoles.length >= 2;
+  const useCompactConsolePicker = availableConsoles.length >= 6;
+
+  const favoritesButton = (
+    <button
+      type="button"
+      className={`favorites-filter-btn ${favoritesOnly ? 'is-active' : ''}`}
+      aria-pressed={favoritesOnly}
+      aria-label={t.v110.favoritesFilterAria}
+      title={t.v110.favoritesFilterAria}
+      onClick={() => {
+        setFavoritesOnly((prev) => !prev);
+        triggerHaptic(hapticsEnabled, 8);
+      }}
+    >
+      <Star
+        size={16}
+        fill={favoritesOnly ? 'currentColor' : 'none'}
+        strokeWidth={2.1}
+      />
+    </button>
+  );
 
   return (
     <div className="library-shell">
@@ -295,9 +433,43 @@ export function LibraryView({
           )}
 
           <div className="header-actions">
+            {connectedGamepadsCount > 0 && (
+              <button
+                type="button"
+                className="header-gamepad-pill"
+                onClick={onOpenGamepad ?? onOpenSettings}
+                aria-label={t.v110.gamepadScreen.connectedTitle(
+                  connectedGamepadsCount
+                )}
+                title={t.v110.gamepadScreen.connectedTitle(
+                  connectedGamepadsCount
+                )}
+              >
+                <Gamepad2 size={15} />
+                <span className="header-gamepad-label">
+                  {t.v110.gamepadConnectedBadge}
+                </span>
+              </button>
+            )}
+
+            {roms.length >= 2 && (
+              <button
+                type="button"
+                className={`btn-icon header-search-btn ${
+                  searchOpen || query ? 'is-active' : ''
+                }`}
+                onClick={handleToggleSearch}
+                aria-expanded={searchOpen}
+                aria-label={t.v110.searchToggleAria}
+                title={t.v110.searchToggleAria}
+              >
+                <Search size={18} />
+              </button>
+            )}
+
             <button
               type="button"
-              className="btn-primary"
+              className="btn-primary header-add-btn"
               aria-label={t.library.addRom}
               disabled={Boolean(importingLabel)}
               onClick={triggerFilePicker}
@@ -311,6 +483,7 @@ export function LibraryView({
                 {importingLabel ? t.library.importingShort : t.library.addRom}
               </span>
             </button>
+
             <button
               type="button"
               className="btn-icon"
@@ -325,7 +498,10 @@ export function LibraryView({
 
       <main className="library-main">
         {onBackToOverview && (
-          <aside className="web-companion-bar" aria-label={t.webCompanion.noticeTitle}>
+          <aside
+            className="web-companion-bar"
+            aria-label={t.webCompanion.noticeTitle}
+          >
             <div className="web-companion-copy">
               <strong>{t.webCompanion.noticeTitle}</strong>
               <span>{t.webCompanion.noticeBody}</span>
@@ -340,6 +516,7 @@ export function LibraryView({
             </button>
           </aside>
         )}
+
         {!isReady ? (
           <div className="library-loading-placeholder" aria-busy="true">
             <SeromFlaskLoader size={64} />
@@ -356,8 +533,8 @@ export function LibraryView({
               <img
                 src="/icons/serom-icon-512.png"
                 alt={t.library.emptyIconAlt}
-                width={112}
-                height={112}
+                width={104}
+                height={104}
               />
             </div>
 
@@ -390,6 +567,52 @@ export function LibraryView({
               )}
             </button>
 
+            <div className="empty-onboarding-card">
+              <div className="empty-onboarding-head">
+                {t.v110.emptyStepsTitle}
+              </div>
+              <ol className="empty-onboarding-steps">
+                <li>
+                  <span className="empty-step-num" aria-hidden="true">
+                    1
+                  </span>
+                  <div className="empty-step-body">
+                    <strong>{t.v110.emptyStep1Title}</strong>
+                    <span>{t.v110.emptyStep1Desc}</span>
+                  </div>
+                </li>
+                <li>
+                  <span className="empty-step-num" aria-hidden="true">
+                    2
+                  </span>
+                  <div className="empty-step-body">
+                    <strong>{t.v110.emptyStep2Title}</strong>
+                    <span>{t.v110.emptyStep2Desc}</span>
+                  </div>
+                </li>
+                <li>
+                  <span className="empty-step-num" aria-hidden="true">
+                    3
+                  </span>
+                  <div className="empty-step-body">
+                    <strong>{t.v110.emptyStep3Title}</strong>
+                    <span>{t.v110.emptyStep3Desc}</span>
+                  </div>
+                </li>
+              </ol>
+
+              {onOpenFaq && (
+                <button
+                  type="button"
+                  className="btn-secondary empty-faq-btn"
+                  onClick={onOpenFaq}
+                >
+                  <HelpCircle size={16} />
+                  <span>{t.v110.openFaqBtn}</span>
+                </button>
+              )}
+            </div>
+
             <div className="injection-consoles-row">
               {platformConsoles.map((spec) => (
                 <span key={spec.id} className="injection-console-label">
@@ -404,94 +627,203 @@ export function LibraryView({
             </div>
 
             <p className="injection-footnote">
-              {isNativeAndroid()
-                ? t.library.footnoteAndroid
-                : t.library.footnoteWeb}
+              {isAndroid ? t.library.footnoteAndroid : t.library.footnoteWeb}
             </p>
           </section>
         ) : (
           <>
-            <div className="library-toolbar">
-              <div className="library-heading-group">
-                <h1 className="library-title">{t.library.collectionTitle}</h1>
-                <span className="library-count tabular-nums">
-                  {t.library.cartridgeCount(filteredRoms.length)}
-                </span>
+            {searchOpen && (
+              <div className="library-search-bar">
+                <Search size={16} className="library-search-icon" />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  className="library-search-input"
+                  placeholder={t.library.searchPlaceholder}
+                  aria-label={t.library.searchAria}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
                 <button
                   type="button"
-                  className="consoles-info-link"
-                  onClick={onOpenConsolesInfo}
-                  title={t.library.consolesInfoTitle(platformConsoles.length)}
+                  className="library-search-close"
+                  onClick={() => {
+                    setQuery('');
+                    setSearchOpen(false);
+                  }}
+                  aria-label={t.common.closeWindow}
                 >
-                  <Info size={14} />
-                  <span>{t.library.consolesCount(platformConsoles.length)}</span>
-                </button>
-                <button
-                  type="button"
-                  className="view-mode-btn"
-                  onClick={handleCycleViewMode}
-                  aria-label={t.library.viewAria(
-                    viewModeMeta[viewMode].label,
-                    viewModeMeta[viewMode].nextTitle
-                  )}
-                  title={viewModeMeta[viewMode].nextTitle}
-                >
-                  {viewMode === 'grid' ? (
-                    <LayoutGrid size={15} />
-                  ) : viewMode === 'compact' ? (
-                    <Grid3x3 size={15} />
-                  ) : (
-                    <List size={15} />
-                  )}
-                  <span>{viewModeMeta[viewMode].label}</span>
+                  <X size={16} />
                 </button>
               </div>
+            )}
 
-              <div className="library-controls-row">
-                {availableConsoles.length >= 2 && (
-                  <div
-                    className="segmented-control"
-                    role="tablist"
-                    aria-label={t.library.filterByConsole}
+            <div className="library-toolbar-v2">
+              {/* Ligne 1 : Titre + Compteur | Tri + Vue (et Favoris si 1 seule console) */}
+              <div className="library-heading-row">
+                <div className="library-title-cluster">
+                  <h1 className="library-title">{t.library.collectionTitle}</h1>
+                  <span
+                    className="library-count-pill tabular-nums"
+                    title={t.library.cartridgeCount(filteredRoms.length)}
                   >
-                    <button
-                      type="button"
-                      role="tab"
-                      className="segmented-option"
-                      aria-selected={filter === 'all'}
-                      onClick={() => setFilter('all')}
+                    {filteredRoms.length}
+                  </span>
+                </div>
+
+                <div className="library-row1-actions">
+                  <button
+                    type="button"
+                    className="library-sort-btn"
+                    onClick={handleCycleSortMode}
+                    aria-label={t.v110.sortAria}
+                    title={t.v110.sortAria}
+                  >
+                    <ArrowUpDown size={13} />
+                    <span>{sortModeLabel[sortMode]}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="view-mode-btn is-icon-only"
+                    onClick={handleCycleViewMode}
+                    aria-label={t.library.viewAria(
+                      viewModeMeta[viewMode].label,
+                      viewModeMeta[viewMode].nextTitle
+                    )}
+                    title={viewModeMeta[viewMode].nextTitle}
+                  >
+                    {viewMode === 'grid' ? (
+                      <LayoutGrid size={16} />
+                    ) : viewMode === 'compact' ? (
+                      <Grid3x3 size={16} />
+                    ) : (
+                      <List size={16} />
+                    )}
+                  </button>
+
+                  {!hasMultipleConsoles && favoritesButton}
+                </div>
+              </div>
+
+              {/* Ligne 2 : Pilule consoles actives (sans scroll disgracieux) + bouton Favoris indépendant */}
+              {hasMultipleConsoles && (
+                <div className="library-filter-row">
+                  {useCompactConsolePicker ? (
+                    <div
+                      className="console-picker-wrap"
+                      ref={consolePickerRef}
                     >
-                      {t.library.allConsoles}
-                    </button>
-                    {availableConsoles.map((spec) => (
+                      <div
+                        className="segmented-control"
+                        role="tablist"
+                        aria-label={t.library.filterByConsole}
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          className="segmented-option"
+                          aria-selected={filter === 'all'}
+                          onClick={() => {
+                            setFilter('all');
+                            setConsolePickerOpen(false);
+                          }}
+                        >
+                          {t.library.allConsoles}
+                        </button>
+                        <button
+                          type="button"
+                          className="segmented-option console-picker-trigger"
+                          aria-expanded={consolePickerOpen}
+                          aria-selected={filter !== 'all'}
+                          onClick={() =>
+                            setConsolePickerOpen((prev) => !prev)
+                          }
+                        >
+                          {filter !== 'all' && (
+                            <span
+                              className="game-console-dot"
+                              style={{
+                                background: CONSOLES[filter].accentColor,
+                              }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>
+                            {filter === 'all'
+                              ? t.v110.allConsolesSelect(
+                                  availableConsoles.length
+                                )
+                              : CONSOLES[filter].shortName}
+                          </span>
+                          <ChevronDown size={14} />
+                        </button>
+                      </div>
+
+                      {consolePickerOpen && (
+                        <div
+                          className="console-picker-popover"
+                          role="listbox"
+                          aria-label={t.library.filterByConsole}
+                        >
+                          {availableConsoles.map((spec) => (
+                            <button
+                              key={spec.id}
+                              type="button"
+                              role="option"
+                              aria-selected={filter === spec.id}
+                              className={`console-picker-item ${
+                                filter === spec.id ? 'is-selected' : ''
+                              }`}
+                              onClick={() => {
+                                setFilter(spec.id);
+                                setConsolePickerOpen(false);
+                              }}
+                            >
+                              <span
+                                className="game-console-dot"
+                                style={{ background: spec.accentColor }}
+                                aria-hidden="true"
+                              />
+                              <span>{spec.shortName}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="segmented-control library-consoles-pill"
+                      role="tablist"
+                      aria-label={t.library.filterByConsole}
+                    >
                       <button
-                        key={spec.id}
                         type="button"
                         role="tab"
                         className="segmented-option"
-                        aria-selected={filter === spec.id}
-                        onClick={() => setFilter(spec.id)}
+                        aria-selected={filter === 'all'}
+                        onClick={() => setFilter('all')}
                       >
-                        {spec.shortName}
+                        {t.library.allConsoles}
                       </button>
-                    ))}
-                  </div>
-                )}
+                      {availableConsoles.map((spec) => (
+                        <button
+                          key={spec.id}
+                          type="button"
+                          role="tab"
+                          className="segmented-option"
+                          aria-selected={filter === spec.id}
+                          onClick={() => setFilter(spec.id)}
+                        >
+                          {spec.shortName}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
-                {roms.length >= 4 && (
-                  <div className="library-search-wrap">
-                    <Search size={15} className="library-search-icon" />
-                    <input
-                      type="search"
-                      className="library-search"
-                      placeholder={t.library.searchPlaceholder}
-                      aria-label={t.library.searchAria}
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                    />
-                  </div>
-                )}
-              </div>
+                  {favoritesButton}
+                </div>
+              )}
             </div>
 
             {filteredRoms.length === 0 ? (
@@ -503,7 +835,9 @@ export function LibraryView({
                   className="btn-secondary"
                   onClick={() => {
                     setFilter('all');
+                    setFavoritesOnly(false);
                     setQuery('');
+                    setSearchOpen(false);
                   }}
                 >
                   {t.library.showAllCollection}
@@ -573,13 +907,24 @@ export function LibraryView({
                           <Save size={13} />
                         </span>
                       )}
+                      {rom.isFavorite && (
+                        <span
+                          className="game-favorite-indicator"
+                          title={t.v110.favoritesFilterAria}
+                          aria-label={t.v110.favoritesFilterAria}
+                        >
+                          <Star size={12} fill="currentColor" />
+                        </span>
+                      )}
                     </div>
                   );
 
                   return (
                     <article
                       key={rom.id}
-                      className={`game-card ${viewMode === 'list' ? 'is-list-row' : ''}`}
+                      className={`game-card ${
+                        viewMode === 'list' ? 'is-list-row' : ''
+                      }`}
                     >
                       <button
                         type="button"

@@ -8,6 +8,11 @@ interface ModalDialogProps {
   className?: string;
   headerExtra?: ReactNode;
   bodyRef?: RefObject<HTMLDivElement | null>;
+  /** Lorsque true, le contenu enfant gère son propre en-tête et corps (écrans plein écran) */
+  customChrome?: boolean;
+  ariaLabel?: string;
+  /** Retourne true si Échap a été géré en interne (ex. retour sous-page) sans fermer la fenêtre */
+  onEscape?: () => boolean;
   onClose: () => void;
   children: ReactNode;
 }
@@ -22,12 +27,17 @@ export function ModalDialog({
   className,
   headerExtra,
   bodyRef,
+  customChrome = false,
+  ariaLabel,
+  onEscape,
   onClose,
   children,
 }: ModalDialogProps) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -49,11 +59,18 @@ export function ModalDialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
 
+    const handleCancel = (e: Event) => {
+      if (onEscapeRef.current && onEscapeRef.current()) {
+        e.preventDefault();
+      }
+    };
+
     const handleClose = () => {
       dialog.returnValue = '';
       onClose();
     };
 
+    dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('close', handleClose);
 
     // Repli light-dismiss pour les navigateurs sans support natif de closedby="any"
@@ -87,6 +104,7 @@ export function ModalDialog({
     dialog.addEventListener('pointerup', handlePointerUp);
 
     return () => {
+      dialog.removeEventListener('cancel', handleCancel);
       dialog.removeEventListener('close', handleClose);
       dialog.removeEventListener('pointerdown', handlePointerDown);
       dialog.removeEventListener('pointerup', handlePointerUp);
@@ -97,26 +115,35 @@ export function ModalDialog({
     <dialog
       ref={dialogRef}
       className={className ? `serom-dialog ${className}` : 'serom-dialog'}
-      aria-labelledby={titleId}
+      aria-labelledby={customChrome ? undefined : titleId}
+      aria-label={customChrome ? ariaLabel || title : undefined}
       {...({ closedby: 'any' } as Record<string, string>)}
     >
-      <div className="serom-dialog-header">
-        <h1 id={titleId} className="serom-dialog-title">
-          {title}
-        </h1>
-        <button
-          type="button"
-          className="serom-dialog-close"
-          onClick={() => dialogRef.current?.close()}
-          aria-label={t.common.closeWindow}
-        >
-          <X size={18} />
-        </button>
-      </div>
-      {headerExtra && <div className="serom-dialog-subheader">{headerExtra}</div>}
-      <div ref={bodyRef} className="serom-dialog-body">
-        {children}
-      </div>
+      {customChrome ? (
+        children
+      ) : (
+        <>
+          <div className="serom-dialog-header">
+            <h1 id={titleId} className="serom-dialog-title">
+              {title}
+            </h1>
+            <button
+              type="button"
+              className="serom-dialog-close"
+              onClick={() => dialogRef.current?.close()}
+              aria-label={t.common.closeWindow}
+            >
+              <X size={18} />
+            </button>
+          </div>
+          {headerExtra && (
+            <div className="serom-dialog-subheader">{headerExtra}</div>
+          )}
+          <div ref={bodyRef} className="serom-dialog-body">
+            {children}
+          </div>
+        </>
+      )}
     </dialog>
   );
 }

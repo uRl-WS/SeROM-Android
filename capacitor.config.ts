@@ -1,7 +1,7 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
  * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
- * @license UNLICENSED
+ * @license GPL-3.0-or-later
  */
 
 import type { CapacitorConfig } from '@capacitor/cli';
@@ -19,10 +19,10 @@ const config: CapacitorConfig = {
   },
   plugins: {
     SplashScreen: {
-      launchShowDuration: 900,
+      launchShowDuration: 0,
       launchAutoHide: true,
-      launchFadeOutDuration: 220,
-      backgroundColor: '#e8e4d8',
+      launchFadeOutDuration: 100,
+      backgroundColor: '#0c1016',
       showSpinner: false,
     },
     StatusBar: {

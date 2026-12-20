@@ -14,11 +14,14 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  Crosshair,
   Eye,
   EyeOff,
   FastForward,
+  Grid3x3,
   GripHorizontal,
   LogOut,
+  Menu,
   Play,
   RotateCcw,
   Save,
@@ -51,6 +54,7 @@ import {
   getRomRecord,
   getSavedLayout,
   getSram,
+  listCheats,
   listSaveStates,
   loadRomBinary,
   loadSaveStateBlob,
@@ -64,6 +68,7 @@ import {
 import type {
   AnalogStickId,
   AppSettings,
+  CheatEntry,
   ConsoleControlLayout,
   ControlGroupId,
   DsScreenMode,
@@ -232,6 +237,8 @@ export function PlayerView({
   const [selectedGroup, setSelectedGroup] = useState<ControlGroupId>('dpad');
   const [draggingGroup, setDraggingGroup] = useState<ControlGroupId | null>(null);
   const [saveStates, setSaveStates] = useState<SaveStateEntry[]>([]);
+  const [activeCheatsCount, setActiveCheatsCount] = useState(0);
+  const [touchHiddenByGamepad, setTouchHiddenByGamepad] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const [layout, setLayout] = useState<ConsoleControlLayout>(() =>
@@ -362,6 +369,24 @@ export function PlayerView({
   useEffect(() => {
     void refreshSaveStates();
   }, [refreshSaveStates]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listCheats(rom.id).then((items) => {
+      if (!cancelled) {
+        setActiveCheatsCount(items.filter((c) => c.enabled).length);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [rom.id]);
+
+  useEffect(() => {
+    if (!settings.hideTouchOnGamepad) {
+      setTouchHiddenByGamepad(false);
+    }
+  }, [settings.hideTouchOnGamepad]);
 
   const persistProgress = useCallback(async () => {
     const engine = engineRef.current;
@@ -546,6 +571,20 @@ export function PlayerView({
             // Repli silencieux : la cartouche démarre normalement si l'auto-save est incompatible
           }
         }
+        // Application automatique des codes de triche actifs enregistrés pour ce jeu
+        if (!cancelled && engine.active && engine.applyCheats) {
+          try {
+            const savedCheats = await listCheats(rom.id);
+            if (!cancelled && engine.active) {
+              setActiveCheatsCount(savedCheats.filter((c) => c.enabled).length);
+              if (savedCheats.length > 0) {
+                await engine.applyCheats(savedCheats);
+              }
+            }
+          } catch {
+            // Repli silencieux si un code est rejeté par le cœur
+          }
+        }
         const updated = await updateRomMetadata(rom.id, {
           lastPlayedAt: Date.now(),
         });
@@ -575,7 +614,12 @@ export function PlayerView({
       window.clearInterval(autoSaveTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
       void (async () => {
-        await persistProgress();
+        if (!exitingRef.current) {
+          await Promise.race([
+            persistProgress(),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 600)),
+          ]).catch(() => undefined);
+        }
         await engine.destroy();
       })();
     };
@@ -585,7 +629,7 @@ export function PlayerView({
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine?.active) return;
-    if (userPaused || menuOpen || editMode || exitConfirmOpen) {
+    if (exitingRef.current || userPaused || menuOpen || editMode || exitConfirmOpen) {
       engine.releaseAllButtons();
       engine.pause();
     } else {
@@ -1212,6 +1256,14 @@ export function PlayerView({
           for (const btn of prevPadState) {
             if (!next.has(btn)) engineRef.current.pressUp(btn);
           }
+          if (
+            settings.hideTouchOnGamepad &&
+            (next.size > 0 ||
+              Math.abs(pad.axes[0] ?? 0) > 0.35 ||
+              Math.abs(pad.axes[1] ?? 0) > 0.35)
+          ) {
+            setTouchHiddenByGamepad(true);
+          }
           prevPadState.clear();
           next.forEach((btn) => prevPadState.add(btn));
         }
@@ -1221,7 +1273,7 @@ export function PlayerView({
 
     rafId = requestAnimationFrame(pollGamepad);
     return () => cancelAnimationFrame(rafId);
-  }, [menuOpen, editMode, exitConfirmOpen, rom.consoleId]);
+  }, [menuOpen, editMode, exitConfirmOpen, rom.consoleId, settings.hideTouchOnGamepad]);
 
   const handleApplyIdealFit = useCallback(() => {
     const ideal = computeIdealLayout(
@@ -1267,14 +1319,20 @@ export function PlayerView({
       const rawY = ((ev.clientY - deckRect.top) / deckRect.height) * 100;
       const clampedX = Math.max(8, Math.min(92, rawX));
       const clampedY = Math.max(8, Math.min(92, rawY));
+      const snappedX = settings.snapLayoutToGrid
+        ? Math.round(clampedX / 2) * 2
+        : Math.round(clampedX * 10) / 10;
+      const snappedY = settings.snapLayoutToGrid
+        ? Math.round(clampedY / 2) * 2
+        : Math.round(clampedY * 10) / 10;
       setLayout((prev) => ({
         ...prev,
         groups: {
           ...prev.groups,
           [groupId]: {
             ...prev.groups[groupId],
-            x: Math.round(clampedX * 10) / 10,
-            y: Math.round(clampedY * 10) / 10,
+            x: snappedX,
+            y: snappedY,
           },
         },
       }));
@@ -1402,9 +1460,9 @@ export function PlayerView({
     ]
   );
 
-  const handleLoadSaveState = async (entry: SaveStateEntry) => {
+  const handleLoadSaveState = async (entry: SaveStateEntry): Promise<boolean> => {
     const engine = engineRef.current;
-    if (!engine?.active) return;
+    if (!engine?.active) return false;
     try {
       if (engine.loadStateNative) {
         await engine.loadStateNative(rom.id, entry.id);
@@ -1414,8 +1472,10 @@ export function PlayerView({
       }
       playUiTone(settings.soundEffectsEnabled, 'inject');
       onNotify(t.toasts.stateLoaded);
+      return true;
     } catch {
       onNotify(t.toasts.stateLoadFailed);
+      return false;
     }
   };
 
@@ -1478,6 +1538,9 @@ export function PlayerView({
     async (withAutoSave = true) => {
       if (exitingRef.current) return;
       exitingRef.current = true;
+      // Figer proprement l'émulation avant la sauvegarde auto et le démontage (sans relancer retro_run)
+      engineRef.current?.releaseAllButtons();
+      engineRef.current?.pause();
       setMenuOpen(false);
       setExitConfirmOpen(false);
       try {
@@ -1631,6 +1694,9 @@ export function PlayerView({
     SCREEN_ZOOM_MAX
   );
 
+  const isMinimalShell = shellTheme === 'minimal';
+  const isCleanCanvasMode = isMinimalShell || (touchHiddenByGamepad && !editMode);
+
   // Calcul exact des dimensions en pixels du ou des écrans de jeu :
   // - Remplit au maximum l'espace utile (bord à bord façon Delta)
   // - Zéro bande noire vide autour du jeu quel que soit le zoom
@@ -1641,11 +1707,20 @@ export function PlayerView({
     if (isDs) {
       if (dsScreenMode === 'both') {
         if (isPortrait) {
-          const availW = Math.max(160, sw - 16);
-          const minDeckReserve = sh < 620 ? 195 : 225;
+          const availW = Math.max(160, sw - (isCleanCanvasMode ? 6 : 16));
+          const minDeckReserve = isCleanCanvasMode
+            ? sh < 620
+              ? 120
+              : 150
+            : sh < 620
+              ? 195
+              : 225;
           const maxTotalH = Math.max(
             180,
-            Math.min(sh * 0.65, sh - minDeckReserve)
+            Math.min(
+              sh * (isCleanCanvasMode ? 0.78 : 0.65),
+              sh - minDeckReserve
+            )
           );
           const maxPaneH = (maxTotalH - DS_SCREEN_GAP) / 2;
           const baseW = Math.min(availW, maxPaneH * DS_SINGLE_ASPECT);
@@ -1661,8 +1736,8 @@ export function PlayerView({
         }
 
         // DS Horizontal 2 écrans côte à côte (haut à gauche, tactile à droite)
-        const availW = Math.max(240, sw * 0.84);
-        const availH = Math.max(120, sh * 0.6);
+        const availW = Math.max(240, sw * (isCleanCanvasMode ? 0.96 : 0.84));
+        const availH = Math.max(120, sh * (isCleanCanvasMode ? 0.86 : 0.6));
         const baseW = Math.min(
           (availW - DS_SCREEN_GAP) / 2,
           availH * DS_SINGLE_ASPECT
@@ -1680,11 +1755,17 @@ export function PlayerView({
 
       // DS écran unique (Haut ou Bas en grand format 4:3)
       const availW = isPortrait
-        ? Math.max(160, sw - 16)
-        : Math.max(180, sw * 0.64);
+        ? Math.max(160, sw - (isCleanCanvasMode ? 6 : 16))
+        : Math.max(180, sw * (isCleanCanvasMode ? 0.92 : 0.64));
       const availH = isPortrait
-        ? Math.max(150, Math.min(sh * 0.56, sh - 220))
-        : Math.max(140, sh * 0.84);
+        ? Math.max(
+            150,
+            Math.min(
+              sh * (isCleanCanvasMode ? 0.68 : 0.56),
+              sh - (isCleanCanvasMode ? 140 : 220)
+            )
+          )
+        : Math.max(140, sh * (isCleanCanvasMode ? 0.94 : 0.84));
       const baseW = Math.min(availW, availH * DS_SINGLE_ASPECT);
       const baseH = baseW / DS_SINGLE_ASPECT;
       const paneW = Math.max(120, Math.round(baseW * zoomFactor));
@@ -1696,15 +1777,21 @@ export function PlayerView({
     // deck généreux en portrait pour accueillir Stick + Croix et Z/B/A + C sans chevauchement)
     if (rom.consoleId === 'n64') {
       const aspect = isPortrait ? spec.aspectRatio : spec.landscapeAspectRatio;
-      const padX = isPortrait ? 12 : 10;
-      const padY = isPortrait ? 20 : 10;
+      const padX = isCleanCanvasMode ? 4 : isPortrait ? 12 : 10;
+      const padY = isCleanCanvasMode ? 4 : isPortrait ? 20 : 10;
 
       const availW = isPortrait
         ? Math.max(180, sw - padX)
-        : Math.max(200, sw * 0.62 - padX);
+        : Math.max(200, sw * (isCleanCanvasMode ? 0.92 : 0.62) - padX);
       const availH = isPortrait
-        ? Math.max(150, Math.min(sh * 0.44, sh - 340) - padY)
-        : Math.max(160, sh * 0.94 - padY);
+        ? Math.max(
+            150,
+            Math.min(
+              sh * (isCleanCanvasMode ? 0.56 : 0.44),
+              sh - (isCleanCanvasMode ? 240 : 340)
+            ) - padY
+          )
+        : Math.max(160, sh * (isCleanCanvasMode ? 0.96 : 0.94) - padY);
 
       const baseW = Math.min(availW, availH * aspect);
       const baseH = baseW / aspect;
@@ -1715,22 +1802,37 @@ export function PlayerView({
 
     // Toutes les autres consoles (GB, GBC, GBA, NES, SNES, Mega Drive, Game Gear)
     const aspect = isPortrait ? spec.aspectRatio : spec.landscapeAspectRatio;
-    const padX = isPortrait ? 18 : 14;
-    const padY = isPortrait ? 28 : 14;
+    const padX = isCleanCanvasMode ? 4 : isPortrait ? 18 : 14;
+    const padY = isCleanCanvasMode ? 4 : isPortrait ? 28 : 14;
 
     const availW = isPortrait
-      ? Math.max(150, sw - 14 - padX)
-      : Math.max(160, sw * 0.58 - padX);
+      ? Math.max(150, sw - (isCleanCanvasMode ? 4 : 14) - padX)
+      : Math.max(160, sw * (isCleanCanvasMode ? 0.92 : 0.58) - padX);
     const availH = isPortrait
-      ? Math.max(140, Math.min(sh * 0.54, sh - 235) - padY)
-      : Math.max(130, sh * 0.78 - padY);
+      ? Math.max(
+          140,
+          Math.min(
+            sh * (isCleanCanvasMode ? 0.64 : 0.54),
+            sh - (isCleanCanvasMode ? 170 : 235)
+          ) - padY
+        )
+      : Math.max(130, sh * (isCleanCanvasMode ? 0.94 : 0.78) - padY);
 
     const baseW = Math.min(availW, availH * aspect);
     const baseH = baseW / aspect;
     const paneW = Math.max(120, Math.round(baseW * zoomFactor));
     const paneH = Math.max(90, Math.round(baseH * zoomFactor));
     return { paneW, paneH, totalW: paneW, totalH: paneH };
-  }, [stageSize.width, stageSize.height, isDs, dsScreenMode, isPortrait, spec, zoomFactor]);
+  }, [
+    stageSize.width,
+    stageSize.height,
+    isDs,
+    dsScreenMode,
+    isPortrait,
+    spec,
+    zoomFactor,
+    isCleanCanvasMode,
+  ]);
 
   const getEffectiveGroupTransform = (groupId: ControlGroupId) => {
     const t = layout.groups[groupId];
@@ -1755,7 +1857,9 @@ export function PlayerView({
       <div
         className={`control-group-anchor ${editMode ? 'is-edit-mode' : ''} ${
           isSelected ? 'is-edit-selected' : ''
-        } ${draggingGroup === groupId ? 'is-dragging' : ''}`}
+        } ${draggingGroup === groupId ? 'is-dragging' : ''} ${
+          editMode && settings.showTouchHitboxes ? 'has-hitbox-ring' : ''
+        }`}
         style={
           {
             left: `${t.x}%`,
@@ -1830,14 +1934,37 @@ export function PlayerView({
           isPortrait ? 'is-portrait' : 'is-landscape'
         } ${isDsLandscapeBoth ? 'is-ds-side-by-side' : ''} ${
           isNativePlayingNow ? 'is-native-playing' : ''
-        }`}
+        } ${touchHiddenByGamepad && !editMode ? 'is-gamepad-hidden' : ''}`}
         style={
           {
             '--ds-screen-width': `${screenMetrics.paneW}px`,
             '--ds-pair-width': `${screenMetrics.totalW}px`,
+            '--serom-minimal-opacity': `${Math.min(
+              0.95,
+              Math.max(0.2, settings.minimalOpacity ?? 0.45)
+            )}`,
           } as CSSProperties
         }
+        onPointerDown={(e) => {
+          if (touchHiddenByGamepad && !editMode && !menuOpen) {
+            const target = e.target as HTMLElement | null;
+            if (!target?.closest('.ds-touch-surface, .floating-gamepad-menu-btn')) {
+              setTouchHiddenByGamepad(false);
+            }
+          }
+        }}
       >
+        {/* Pilule Menu ultra discrète lorsque la coque tactile est masquée par la manette */}
+        {touchHiddenByGamepad && !editMode && !menuOpen && (
+          <button
+            type="button"
+            className="floating-gamepad-menu-btn"
+            aria-label={t.player.openSeromMenuAria}
+            onClick={() => setMenuOpen(true)}
+          >
+            <Menu size={16} />
+          </button>
+        )}
         {/* Indicateur flottant minimal quand la pause manuelle est active */}
         {userPaused && !editMode && !menuOpen && (
           <button
@@ -1895,6 +2022,38 @@ export function PlayerView({
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  type="button"
+                  className={`edit-mini-btn ${
+                    settings.snapLayoutToGrid ? 'is-active' : ''
+                  }`}
+                  onClick={() =>
+                    onUpdateSettings({
+                      snapLayoutToGrid: !settings.snapLayoutToGrid,
+                    })
+                  }
+                  aria-pressed={settings.snapLayoutToGrid}
+                  aria-label={t.v110.minimal.snapGridTitle}
+                  title={t.v110.minimal.snapGridTitle}
+                >
+                  <Grid3x3 size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={`edit-mini-btn ${
+                    settings.showTouchHitboxes ? 'is-active' : ''
+                  }`}
+                  onClick={() =>
+                    onUpdateSettings({
+                      showTouchHitboxes: !settings.showTouchHitboxes,
+                    })
+                  }
+                  aria-pressed={settings.showTouchHitboxes}
+                  aria-label={t.v110.minimal.hitboxesTitle}
+                  title={t.v110.minimal.hitboxesTitle}
+                >
+                  <Crosshair size={14} />
+                </button>
                 <button
                   type="button"
                   className={`edit-mini-btn ${editPanelGhost ? 'is-active' : ''}`}
@@ -2173,7 +2332,12 @@ export function PlayerView({
             )}
           </div>
 
-          <div ref={deckRef} className="controls-deck">
+          <div
+            ref={deckRef}
+            className={`controls-deck ${
+              editMode && settings.snapLayoutToGrid ? 'has-snap-grid' : ''
+            }`}
+          >
             {spec.hasShoulders &&
               renderAnchor(
                 'shoulders',
@@ -2263,9 +2427,11 @@ export function PlayerView({
 
       <InGameMenuDialog
         open={menuOpen}
+        romId={rom.id}
         gameTitle={rom.title}
         consoleId={rom.consoleId}
         shellTheme={shellTheme}
+        minimalOpacity={settings.minimalOpacity}
         screenFilter={screenFilter}
         hapticsEnabled={settings.hapticsEnabled}
         soundEffectsEnabled={settings.soundEffectsEnabled}
@@ -2281,6 +2447,7 @@ export function PlayerView({
         muted={muted}
         paused={userPaused}
         saveStates={saveStates}
+        activeCheatsCount={activeCheatsCount}
         onClose={() => setMenuOpen(false)}
         onTogglePause={handleTogglePause}
         onCreateSaveState={async () => {
@@ -2288,7 +2455,14 @@ export function PlayerView({
         }}
         onLoadSaveState={handleLoadSaveState}
         onDeleteSaveState={handleDeleteSaveState}
+        onCheatsChanged={(list: CheatEntry[]) => {
+          setActiveCheatsCount(list.filter((c) => c.enabled).length);
+          void engineRef.current?.applyCheats?.(list);
+        }}
         onChangeShell={handleChangeShell}
+        onChangeMinimalOpacity={(opacity) =>
+          onUpdateSettings({ minimalOpacity: opacity })
+        }
         onChangeFilter={handleChangeFilter}
         onToggleHaptics={() =>
           onUpdateSettings({ hapticsEnabled: !settings.hapticsEnabled })
@@ -2346,6 +2520,7 @@ export function PlayerView({
         onExitGame={async () => {
           requestExitGame();
         }}
+        onNotify={onNotify}
       />
 
       <ModalDialog

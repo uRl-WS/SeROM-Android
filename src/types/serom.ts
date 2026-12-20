@@ -51,7 +51,25 @@ export type ShellThemeId =
   | 'atomic-fume'
   | 'indigo-pop'
   | 'obsidienne'
-  | 'corail-pop';
+  | 'corail-pop'
+  | 'minimal';
+
+export type CheatFormat =
+  | 'gameshark'
+  | 'action-replay'
+  | 'game-genie'
+  | 'cht'
+  | 'raw';
+
+export interface CheatEntry {
+  id: string;
+  romId: string;
+  title: string;
+  code: string;
+  format: CheatFormat;
+  enabled: boolean;
+  createdAt: number;
+}
 
 export type ControlGroupId = 'dpad' | 'ab' | 'shoulders' | 'system';
 
@@ -87,6 +105,7 @@ export interface RomMetadata {
   accentHue: number;
   hasSram: boolean;
   sramUpdatedAt: number | null;
+  isFavorite?: boolean;
   preferredShell?: ShellThemeId;
   /** Mode de manette Mega Drive mémorisé par jeu (3 ou 6 boutons) */
   megaDrivePadMode?: MegaDrivePadMode;
@@ -127,6 +146,14 @@ export interface AppSettings {
   fastForwardSpeed: 2 | 4;
   showKeyboardHints: boolean;
   autoFetchCovers: boolean;
+  /** Opacité des contrôles tactiles en mode coque Minimale (0.20 à 0.95) */
+  minimalOpacity: number;
+  /** Masque automatiquement la coque tactile lorsqu'une manette Bluetooth/USB est active */
+  hideTouchOnGamepad: boolean;
+  /** Aimantation sur grille lors du déplacement des touches en mode édition */
+  snapLayoutToGrid: boolean;
+  /** Affiche les zones de contact tactiles (hitboxes) lors de l'édition */
+  showTouchHitboxes: boolean;
 }
 
 export type RetroButton =

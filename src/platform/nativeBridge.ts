@@ -196,6 +196,7 @@ export interface SeromEmulatorPlugin {
     fileName: string;
     chooserTitle?: string;
   }): Promise<{ shared: boolean }>;
+  resetCheats(): Promise<void>;
   setCheat(options: {
     index: number;
     enabled: boolean;
@@ -262,8 +263,9 @@ export function subscribeAndroidBackButton(
 }
 
 /**
- * Écoute le passage en arrière-plan / premier plan sur Android
- * (pour mettre en pause et persister la SRAM immédiatement).
+ * Écoute le passage en pause / arrière-plan / premier plan sur Android
+ * (appel entrant, verrouillage écran, changement d'appli) pour mettre en pause
+ * et persister l'auto-save + la SRAM dès la première milliseconde.
  */
 export function subscribeAndroidAppState(
   handler: (isActive: boolean) => void
@@ -271,22 +273,47 @@ export function subscribeAndroidAppState(
   if (!isNativeAndroid()) return () => undefined;
 
   let removed = false;
-  let removeHandle: (() => Promise<void>) | null = null;
+  let lastActive: boolean | null = null;
+  const removeHandles: Array<() => Promise<void>> = [];
 
-  void CapApp.addListener('appStateChange', ({ isActive }) => {
+  const emit = (isActive: boolean) => {
+    if (lastActive === isActive) return;
+    lastActive = isActive;
     handler(isActive);
-  }).then((listener) => {
-    if (removed) {
-      void listener.remove();
-    } else {
-      removeHandle = () => listener.remove();
-    }
-  });
+  };
+
+  const attach = (
+    promise: Promise<{ remove: () => Promise<void> }>
+  ) => {
+    void promise.then((listener) => {
+      if (removed) {
+        void listener.remove();
+      } else {
+        removeHandles.push(() => listener.remove());
+      }
+    });
+  };
+
+  attach(
+    CapApp.addListener('appStateChange', ({ isActive }) => {
+      emit(isActive);
+    })
+  );
+  attach(
+    CapApp.addListener('pause', () => {
+      emit(false);
+    })
+  );
+  attach(
+    CapApp.addListener('resume', () => {
+      emit(true);
+    })
+  );
 
   return () => {
     removed = true;
-    if (removeHandle) {
-      void removeHandle();
+    for (const remove of removeHandles) {
+      void remove();
     }
   };
 }

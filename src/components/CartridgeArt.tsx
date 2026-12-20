@@ -10,7 +10,7 @@ interface CartridgeArtProps {
 
 /**
  * Visuel de repli sobre à l'effigie de SéROM lorsqu'une ROM
- * n'a pas encore de jaquette personnalisée : logo officiel centré
+ * n'a pas encore de jaquette personnalisée : logo officiel format 75 %
  * + pastille console (N64, GBA, DS, etc.) par-dessus.
  */
 export function CartridgeArt({ consoleId }: CartridgeArtProps) {
@@ -22,12 +22,14 @@ export function CartridgeArt({ consoleId }: CartridgeArtProps) {
       style={{ '--cart-accent': spec.accentColor } as CSSProperties}
       aria-hidden="true"
     >
-      <img
-        src="/icons/serom-icon-512.png"
-        alt=""
-        className="cartridge-logo-mark"
-        decoding="async"
-      />
+      <div className="cartridge-logo-wrap">
+        <img
+          src="/icons/serom-icon-512.png"
+          alt=""
+          className="cartridge-logo-mark"
+          decoding="async"
+        />
+      </div>
       <span className="cartridge-console-badge">
         <span
           className="cartridge-console-dot"
