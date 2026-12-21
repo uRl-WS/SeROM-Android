@@ -1,16 +1,18 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  Archive,
   ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
   Cpu,
+  Download,
   ExternalLink,
   Gamepad2,
   HardDrive,
@@ -25,16 +27,24 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { CONSOLE_LIST, SHELL_THEMES } from '../data/shells';
+import { CONSOLES, CONSOLE_LIST, SHELL_THEMES } from '../data/shells';
 import { useConnectedGamepads } from '../hooks/useConnectedGamepads';
 import { useI18n } from '../i18n';
 import { isNativeAndroid } from '../platform/nativeBridge';
+import { deleteAllSavesAcrossLibrary } from '../storage/db';
+import {
+  exportSavesBackupArchive,
+  importSavesBackupArchive,
+  listBackupCandidates,
+  type BackupGameCandidate,
+} from '../storage/savesArchive';
 import type {
   AppLanguage,
   AppSettings,
   BiosFileName,
   BiosStatus,
   ColorSchemePreference,
+  RomMetadata,
   ScreenFilter,
   ShellThemeId,
 } from '../types/serom';
@@ -80,10 +90,12 @@ interface SettingsDialogProps {
   page: SettingsPageId;
   onNavigate: (page: SettingsPageId) => void;
   settings: AppSettings;
+  roms: RomMetadata[];
   biosStatus: BiosStatus;
   missingCoversCount: number;
   onChange: (patch: Partial<AppSettings>) => void;
   onFetchMissingCovers: () => Promise<void>;
+  onSavesRestored: () => Promise<void>;
   onImportBios: (fileName: BiosFileName, file: File) => Promise<void>;
   onDeleteBios: (fileName: BiosFileName) => Promise<void>;
   onNotify?: (message: string) => void;
@@ -95,22 +107,41 @@ export function SettingsDialog({
   page,
   onNavigate,
   settings,
+  roms,
   biosStatus,
   missingCoversCount,
   onChange,
   onFetchMissingCovers,
+  onSavesRestored,
   onImportBios,
   onDeleteBios,
   onNotify,
   onClose,
 }: SettingsDialogProps) {
-  const { t } = useI18n();
+  const { t, formatFileSize } = useI18n();
   const bodyRef = useRef<HTMLDivElement>(null);
+  const archiveInputRef = useRef<HTMLInputElement>(null);
   const inputRefs = useRef<Record<BiosFileName, HTMLInputElement | null>>({
     'bios7.bin': null,
     'bios9.bin': null,
     'firmware.bin': null,
   });
+
+  const [backupCandidates, setBackupCandidates] = useState<BackupGameCandidate[]>(
+    []
+  );
+  const [backupPickerOpen, setBackupPickerOpen] = useState(false);
+  const [selectedBackupIds, setSelectedBackupIds] = useState<string[]>([]);
+  const [includeStatesInBackup, setIncludeStatesInBackup] = useState(true);
+  const [backupBusy, setBackupBusy] = useState<
+    'export' | 'import' | 'delete' | null
+  >(null);
+  const [confirmDeleteAllSaves, setConfirmDeleteAllSaves] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+    detail?: string;
+  } | null>(null);
 
   const isAndroid = isNativeAndroid();
   const { gamepads, count: gamepadCount, pressedButtons, primaryAxes } =
@@ -182,6 +213,164 @@ export function SettingsDialog({
       bodyRef.current.scrollTop = 0;
     }
   }, [page, open]);
+
+  useEffect(() => {
+    if (!open || page !== 'saves') {
+      setBackupPickerOpen(false);
+      setConfirmDeleteAllSaves(false);
+      setBackupFeedback(null);
+      return;
+    }
+    let cancelled = false;
+    void listBackupCandidates(roms).then((items) => {
+      if (cancelled) return;
+      setBackupCandidates(items);
+      setSelectedBackupIds((prev) => {
+        const validIds = new Set(items.map((item) => item.romId));
+        const kept = prev.filter((id) => validIds.has(id));
+        return kept.length > 0 ? kept : items.map((item) => item.romId);
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, page, roms]);
+
+  const totalBackupStates = useMemo(
+    () => backupCandidates.reduce((sum, item) => sum + item.stateCount, 0),
+    [backupCandidates]
+  );
+
+  const selectedBackupBytes = useMemo(() => {
+    const selectedSet = new Set(selectedBackupIds);
+    const raw = backupCandidates.reduce(
+      (acc, item) => {
+        if (!selectedSet.has(item.romId)) return acc;
+        acc.sram += item.sramBytes;
+        if (includeStatesInBackup) acc.states += item.stateBytes;
+        return acc;
+      },
+      { sram: 0, states: 0 }
+    );
+    if (raw.sram === 0 && raw.states === 0) return 0;
+    // Sur Android, ZipOutputStream compresse en DEFLATE : les dumps RAM (.state)
+    // se compressent d'environ 90 % et les .sav d'environ 65 %.
+    if (isAndroid) {
+      return Math.max(4096, Math.round(raw.sram * 0.35 + raw.states * 0.1));
+    }
+    return raw.sram + raw.states;
+  }, [backupCandidates, selectedBackupIds, includeStatesInBackup, isAndroid]);
+
+  const allBackupSelected =
+    backupCandidates.length > 0 &&
+    selectedBackupIds.length === backupCandidates.length;
+
+  const toggleBackupGame = (romId: string) => {
+    setSelectedBackupIds((prev) =>
+      prev.includes(romId)
+        ? prev.filter((id) => id !== romId)
+        : [...prev, romId]
+    );
+  };
+
+  const handleToggleAllBackupGames = () => {
+    if (allBackupSelected) {
+      setSelectedBackupIds([]);
+    } else {
+      setSelectedBackupIds(backupCandidates.map((item) => item.romId));
+    }
+  };
+
+  const handleConfirmExportArchive = async () => {
+    if (selectedBackupIds.length === 0 || backupBusy) return;
+    setBackupBusy('export');
+    setBackupFeedback(null);
+    try {
+      const res = await exportSavesBackupArchive({
+        selectedIds: selectedBackupIds,
+        candidates: backupCandidates,
+        includeStates: includeStatesInBackup,
+      });
+      if (!res.cancelled && res.saved) {
+        setBackupPickerOpen(false);
+        const msg = t.v110.savesScreen.exportSuccess(
+          res.sramCount,
+          res.stateCount
+        );
+        const detailParts = [
+          res.displayName,
+          res.sizeBytes > 0 ? formatFileSize(res.sizeBytes) : null,
+        ].filter(Boolean);
+        setBackupFeedback({
+          kind: 'success',
+          message: msg,
+          detail: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
+        });
+        onNotify?.(msg);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : t.v110.savesScreen.archiveError;
+      setBackupFeedback({ kind: 'error', message: msg });
+      onNotify?.(msg);
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handleImportArchive = async (webFile?: File) => {
+    if (backupBusy) return;
+    setBackupBusy('import');
+    setBackupFeedback(null);
+    try {
+      const res = await importSavesBackupArchive(webFile);
+      if (res.cancelled) return;
+      await onSavesRestored();
+      const refreshed = await listBackupCandidates(roms);
+      setBackupCandidates(refreshed);
+      setSelectedBackupIds(refreshed.map((item) => item.romId));
+      const msg =
+        res.matchedRomsCount > 0
+          ? t.v110.savesScreen.importSuccess(res.sramCount, res.stateCount)
+          : t.v110.savesScreen.importSuccessPendingRoms(
+              res.sramCount,
+              res.stateCount
+            );
+      setBackupFeedback({ kind: 'success', message: msg });
+      onNotify?.(msg);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : t.v110.savesScreen.archiveError;
+      setBackupFeedback({ kind: 'error', message: msg });
+      onNotify?.(msg);
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handleConfirmDeleteAllSaves = async () => {
+    if (backupBusy) return;
+    setBackupBusy('delete');
+    setBackupFeedback(null);
+    try {
+      await deleteAllSavesAcrossLibrary();
+      await onSavesRestored();
+      setBackupCandidates([]);
+      setSelectedBackupIds([]);
+      setBackupPickerOpen(false);
+      setConfirmDeleteAllSaves(false);
+      const msg = t.v110.savesScreen.deleteAllSuccess;
+      setBackupFeedback({ kind: 'success', message: msg });
+      onNotify?.(msg);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : t.v110.savesScreen.archiveError;
+      setBackupFeedback({ kind: 'error', message: msg });
+      onNotify?.(msg);
+    } finally {
+      setBackupBusy(null);
+    }
+  };
 
   const handleShare = async () => {
     try {
@@ -413,7 +602,7 @@ export function SettingsDialog({
                   <span className="settings-nav-title">
                     {t.v110.settingsNav.licensesPrivacy}
                   </span>
-                  <span className="settings-nav-value">v1.1.0</span>
+                  <span className="settings-nav-value">v1.1.1</span>
                   <ChevronRight size={16} className="settings-nav-chevron" />
                 </button>
               </div>
@@ -902,7 +1091,6 @@ export function SettingsDialog({
                         inputRefs.current[item.fileName] = el;
                       }}
                       type="file"
-                      accept=".bin"
                       className="sr-only"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
@@ -960,6 +1148,286 @@ export function SettingsDialog({
         {/* ===== SOUS-PAGE 5 : SAUVEGARDES & JAQUETTES ===== */}
         {page === 'saves' && (
           <>
+            <section className="settings-detail-card saves-backup-card">
+              <div className="saves-backup-header">
+                <div className="saves-backup-title-row">
+                  <Archive size={17} className="saves-backup-icon" />
+                  <h2 className="dialog-section-title">
+                    {t.v110.savesScreen.archiveTitle}
+                  </h2>
+                </div>
+                <p className="dialog-row-desc">
+                  {t.v110.savesScreen.archiveDesc}
+                </p>
+                <div className="saves-backup-summary-row">
+                  <div className="saves-backup-summary-pill tabular-nums">
+                    {backupCandidates.length > 0
+                      ? t.v110.savesScreen.archiveSummary(
+                          backupCandidates.length,
+                          totalBackupStates
+                        )
+                      : t.v110.savesScreen.archiveEmpty}
+                  </div>
+                  {backupCandidates.length > 0 && (
+                    <button
+                      type="button"
+                      className="cheats-delete-all-btn"
+                      disabled={backupBusy !== null}
+                      onClick={() => {
+                        setBackupFeedback(null);
+                        setBackupPickerOpen(false);
+                        setConfirmDeleteAllSaves((prev) => !prev);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      <span>{t.v110.savesScreen.deleteAllBtn}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <input
+                ref={archiveInputRef}
+                type="file"
+                accept=".zip,application/zip"
+                className="sr-only"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    void handleImportArchive(file);
+                  }
+                  e.target.value = '';
+                }}
+              />
+
+              <div className="dialog-actions-grid saves-backup-actions">
+                <button
+                  type="button"
+                  className="btn-primary saves-backup-action-btn"
+                  disabled={backupCandidates.length === 0 || backupBusy !== null}
+                  onClick={() => {
+                    setBackupFeedback(null);
+                    setConfirmDeleteAllSaves(false);
+                    setBackupPickerOpen((prev) => !prev);
+                  }}
+                >
+                  <Download size={15} />
+                  <span>{t.v110.savesScreen.exportZipBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary saves-backup-action-btn"
+                  disabled={backupBusy !== null}
+                  onClick={() => {
+                    setConfirmDeleteAllSaves(false);
+                    if (isAndroid) {
+                      void handleImportArchive();
+                    } else {
+                      archiveInputRef.current?.click();
+                    }
+                  }}
+                >
+                  <Upload size={15} />
+                  <span>
+                    {backupBusy === 'import'
+                      ? t.v110.savesScreen.importingBtn
+                      : t.v110.savesScreen.importZipBtn}
+                  </span>
+                </button>
+              </div>
+
+              {confirmDeleteAllSaves && backupCandidates.length > 0 && (
+                <div
+                  className="cheats-confirm-box"
+                  role="alertdialog"
+                  aria-live="polite"
+                >
+                  <div className="cheats-confirm-copy">
+                    <strong>{t.v110.savesScreen.deleteAllConfirmTitle}</strong>
+                    <span>
+                      {t.v110.savesScreen.deleteAllConfirmBody(
+                        backupCandidates.length,
+                        totalBackupStates
+                      )}
+                    </span>
+                  </div>
+                  <div className="cheats-confirm-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary cheats-small-btn"
+                      disabled={backupBusy !== null}
+                      onClick={() => setConfirmDeleteAllSaves(false)}
+                    >
+                      {t.common.cancel}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-danger cheats-small-btn"
+                      disabled={backupBusy !== null}
+                      onClick={() => void handleConfirmDeleteAllSaves()}
+                    >
+                      <Trash2 size={14} />
+                      <span>
+                        {backupBusy === 'delete'
+                          ? t.v110.savesScreen.deletingAllBtn
+                          : t.v110.savesScreen.deleteAllConfirmBtn}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {backupFeedback && (
+                <div
+                  className={`saves-backup-feedback ${
+                    backupFeedback.kind === 'error' ? 'is-error' : 'is-success'
+                  }`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <Check size={16} aria-hidden="true" />
+                  <div className="saves-backup-feedback-copy">
+                    <strong>{backupFeedback.message}</strong>
+                    {backupFeedback.detail && (
+                      <span>{backupFeedback.detail}</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {backupPickerOpen && backupCandidates.length > 0 && (
+                <div className="saves-picker-panel">
+                  <div className="saves-picker-toolbar">
+                    <span className="saves-picker-heading">
+                      {t.v110.savesScreen.pickerTitle}
+                    </span>
+                    <div className="saves-picker-toolbar-right">
+                      <span className="saves-picker-count tabular-nums">
+                        {t.v110.savesScreen.selectedCount(
+                          selectedBackupIds.length,
+                          backupCandidates.length
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        className="saves-picker-toggle-all"
+                        onClick={handleToggleAllBackupGames}
+                      >
+                        {allBackupSelected
+                          ? t.v110.savesScreen.deselectAll
+                          : t.v110.savesScreen.selectAll}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="dialog-row saves-picker-states-row">
+                    <div className="dialog-row-label">
+                      <span className="dialog-row-title">
+                        {t.v110.savesScreen.includeStatesTitle}
+                      </span>
+                      <span className="dialog-row-desc">
+                        {t.v110.savesScreen.includeStatesDesc}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={includeStatesInBackup}
+                      aria-label={t.v110.savesScreen.includeStatesTitle}
+                      className="switch-toggle"
+                      onClick={() =>
+                        setIncludeStatesInBackup((prev) => !prev)
+                      }
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="saves-picker-list" role="group">
+                    {backupCandidates.map((item) => {
+                      const checked = selectedBackupIds.includes(item.romId);
+                      const spec = item.consoleId
+                        ? CONSOLES[item.consoleId]
+                        : null;
+                      return (
+                        <label
+                          key={item.romId}
+                          className={`saves-picker-item ${
+                            checked ? 'is-selected' : ''
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="saves-picker-checkbox"
+                            checked={checked}
+                            onChange={() => toggleBackupGame(item.romId)}
+                          />
+                          <span className="saves-picker-check-box" aria-hidden="true">
+                            {checked && <Check size={13} strokeWidth={3} />}
+                          </span>
+                          <span className="saves-picker-item-body">
+                            <span className="saves-picker-item-title">
+                              {item.title}
+                            </span>
+                            <span className="saves-picker-item-meta">
+                              {spec && (
+                                <span className="saves-picker-console">
+                                  <span
+                                    className="game-console-dot"
+                                    style={{ background: spec.accentColor }}
+                                    aria-hidden="true"
+                                  />
+                                  {spec.shortName}
+                                </span>
+                              )}
+                              {item.hasSram && (
+                                <span className="saves-picker-pill">
+                                  {t.v110.savesScreen.sramPill}
+                                </span>
+                              )}
+                              {item.stateCount > 0 && (
+                                <span className="saves-picker-pill tabular-nums">
+                                  {t.v110.savesScreen.statesPill(
+                                    item.stateCount
+                                  )}
+                                </span>
+                              )}
+                              {item.isOrphan && (
+                                <span className="saves-picker-pill is-orphan">
+                                  {t.v110.savesScreen.orphanBadge}
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn-primary saves-picker-confirm-btn"
+                    disabled={
+                      selectedBackupIds.length === 0 || backupBusy !== null
+                    }
+                    onClick={() => void handleConfirmExportArchive()}
+                  >
+                    <Download size={16} />
+                    <span>
+                      {backupBusy === 'export'
+                        ? t.v110.savesScreen.exportingBtn
+                        : t.v110.savesScreen.saveArchiveBtn(
+                            selectedBackupIds.length
+                          )}
+                      {selectedBackupBytes > 0 && backupBusy !== 'export'
+                        ? ` · ~${formatFileSize(selectedBackupBytes)}`
+                        : ''}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </section>
+
             <section className="settings-detail-card">
               <div className="dialog-row">
                 <div className="dialog-row-label">

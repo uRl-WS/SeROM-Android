@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
@@ -16,6 +16,7 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.google.android.play.core.review.ReviewManagerFactory
 
 @CapacitorPlugin(name = "SeromSystem")
 class SeromSystemPlugin : Plugin() {
@@ -34,18 +35,14 @@ class SeromSystemPlugin : Plugin() {
         act.runOnUiThread {
             try {
                 val window = act.window
-                WindowCompat.setDecorFitsSystemWindows(window, !enabled)
+                // Conserver toujours l'affichage bord à bord (Edge-to-Edge) actif
+                // sans utiliser d'API dépréciée sous Android 15+.
+                WindowCompat.setDecorFitsSystemWindows(window, false)
                 val controller = WindowInsetsControllerCompat(window, window.decorView)
                 if (enabled) {
                     controller.systemBarsBehavior =
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     controller.hide(WindowInsetsCompat.Type.systemBars())
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        val attrs = window.attributes
-                        attrs.layoutInDisplayCutoutMode =
-                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                        window.attributes = attrs
-                    }
                 } else {
                     controller.show(WindowInsetsCompat.Type.systemBars())
                 }
@@ -53,6 +50,32 @@ class SeromSystemPlugin : Plugin() {
                 call.resolve(JSObject().put("immersive", immersiveEnabled))
             } catch (e: Exception) {
                 call.reject("Impossible de modifier le mode plein écran immersif.", e)
+            }
+        }
+    }
+
+    /**
+     * Règle la teinte des icônes des barres système (statut + navigation) via
+     * AndroidX WindowInsetsControllerCompat sans aucune API dépréciée Android 15+.
+     */
+    @PluginMethod
+    fun setSystemBarsStyle(call: PluginCall) {
+        val light = call.getBoolean("light") ?: false
+        val act = activity
+        if (act == null) {
+            call.resolve()
+            return
+        }
+
+        act.runOnUiThread {
+            try {
+                val window = act.window
+                val controller = WindowInsetsControllerCompat(window, window.decorView)
+                controller.isAppearanceLightStatusBars = light
+                controller.isAppearanceLightNavigationBars = light
+                call.resolve()
+            } catch (e: Exception) {
+                call.reject("Impossible de régler l'apparence des barres système.", e)
             }
         }
     }
@@ -80,13 +103,46 @@ class SeromSystemPlugin : Plugin() {
         }
     }
 
+    /**
+     * Déclenche discrètement le flux natif Google Play In-App Review.
+     * Échoue silencieusement hors Play Store (APK local, émulateur ou hors-ligne).
+     */
+    @PluginMethod
+    fun requestInAppReview(call: PluginCall) {
+        val act = activity
+        if (act == null || act.isFinishing || act.isDestroyed) {
+            call.resolve(JSObject().put("requested", false))
+            return
+        }
+
+        try {
+            val manager = ReviewManagerFactory.create(context)
+            manager.requestReviewFlow().addOnCompleteListener { requestTask ->
+                if (!requestTask.isSuccessful) {
+                    call.resolve(JSObject().put("requested", false))
+                    return@addOnCompleteListener
+                }
+                val currentAct = activity
+                if (currentAct == null || currentAct.isFinishing || currentAct.isDestroyed) {
+                    call.resolve(JSObject().put("requested", false))
+                    return@addOnCompleteListener
+                }
+                manager.launchReviewFlow(currentAct, requestTask.result).addOnCompleteListener {
+                    call.resolve(JSObject().put("requested", true))
+                }
+            }
+        } catch (_: Throwable) {
+            call.resolve(JSObject().put("requested", false))
+        }
+    }
+
     @PluginMethod
     fun getSystemInfo(call: PluginCall) {
         val versionName = try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            info.versionName ?: "0.1.0"
+            info.versionName ?: "1.1.1"
         } catch (_: Exception) {
-            "0.1.0"
+            "1.1.1"
         }
 
         val res = JSObject()

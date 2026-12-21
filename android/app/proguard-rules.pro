@@ -25,3 +25,6 @@
 -keep class org.tukaani.xz.** { *; }
 -dontwarn org.apache.commons.compress.**
 -dontwarn org.tukaani.xz.**
+
+# Google Play In-App Review
+-keep class com.google.android.play.core.review.** { *; }

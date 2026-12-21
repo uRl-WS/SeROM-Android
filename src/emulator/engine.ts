@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 

@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
@@ -13,6 +13,7 @@ import {
 } from 'react';
 import {
   ArrowRight,
+  Code2,
   ExternalLink,
   Globe,
   Menu,
@@ -22,6 +23,12 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import {
+  ANDROID_SOURCE_URL,
+  GOOGLE_PLAY_URL,
+  WEBSPELL_LEGAL_URL,
+  WEBSPELL_PRIVACY_URL,
+} from '../data/links';
 import { SHELL_THEMES } from '../data/shells';
 import { useI18n } from '../i18n';
 import type {
@@ -30,18 +37,23 @@ import type {
   ShellThemeId,
 } from '../types/serom';
 import { BrandLogo } from './BrandLogo';
+import { GooglePlayGlyph } from './GooglePlayGlyph';
 
-/**
- * URL publique Google Play Store à renseigner dès la publication.
- * Tant qu'elle vaut null, le bouton principal indique « Bientôt sur Google Play ».
- */
-export const GOOGLE_PLAY_URL: string | null =
-  'https://play.google.com/store/apps/details?id=com.webspell.serom';
-export const WEBSPELL_PRIVACY_URL =
-  'https://webspell.fr/politique-confidentialite';
-export const WEBSPELL_LEGAL_URL = 'https://webspell.fr/mentions-legales';
+export {
+  ANDROID_SOURCE_URL,
+  GOOGLE_PLAY_URL,
+  WEBSPELL_LEGAL_URL,
+  WEBSPELL_PRIVACY_URL,
+};
 
 type PreviewConsoleMode = 'n64' | 'ds';
+type LandscapePreviewId = 'n64' | 'gba' | 'ds';
+
+const LANDSCAPE_SCREEN_SRC: Record<LandscapePreviewId, string> = {
+  n64: '/media/screens/landscape-n64.webp',
+  gba: '/media/screens/landscape-gba-minimal.webp',
+  ds: '/media/screens/landscape-ds.webp',
+};
 
 interface WebLandingPageProps {
   colorScheme: ColorSchemePreference;
@@ -49,36 +61,6 @@ interface WebLandingPageProps {
   onChangeColorScheme: (scheme: ColorSchemePreference) => void;
   onChangeLanguage: (language: AppLanguage) => void;
   onOpenWebEmulator: () => void;
-}
-
-function GooglePlayGlyph({ size = 18 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      className="landing-playstore-glyph"
-    >
-      <path
-        d="M3.609 1.814L13.792 12 3.61 22.186a1.57 1.57 0 0 1-.61-1.244V3.058c0-.496.23-.94.609-1.244z"
-        fill="#00D2FF"
-      />
-      <path
-        d="M17.207 8.585L13.792 12l3.415 3.415 3.854-2.186c.752-.427.752-1.509 0-1.936l-3.854-2.708z"
-        fill="#FFCE00"
-      />
-      <path
-        d="M3.61 22.186L13.792 12l3.415 3.415-11.98 6.803a1.56 1.56 0 0 1-1.617-.032z"
-        fill="#FF3A44"
-      />
-      <path
-        d="M17.207 8.585L5.227 1.782a1.56 1.56 0 0 0-1.618.032L13.792 12l3.415-3.415z"
-        fill="#00E676"
-      />
-    </svg>
-  );
 }
 
 function PreviewArrowGlyph({ dir }: { dir: 'up' | 'right' | 'down' | 'left' }) {
@@ -104,8 +86,9 @@ function PreviewArrowGlyph({ dir }: { dir: 'up' | 'right' | 'down' | 'left' }) {
 
 /**
  * Page de garde Web SéROM : présente l'application Android native (9 consoles,
- * 60 ips ARM64, N64 3D, 6 coques) dans l'identité visuelle exacte de l'émulateur,
- * explique honnêtement les limites du navigateur et donne accès à l'émulateur Web léger.
+ * 60 ips ARM64, N64 3D, 7 coques dont Minimale, codes .cht, open source GPLv3)
+ * dans l'identité visuelle exacte de l'émulateur, explique honnêtement les limites
+ * du navigateur et donne accès à l'émulateur Web léger.
  */
 export function WebLandingPage({
   colorScheme,
@@ -117,6 +100,8 @@ export function WebLandingPage({
   const { t, lang } = useI18n();
   const [previewShell, setPreviewShell] = useState<ShellThemeId>('obsidienne');
   const [previewMode, setPreviewMode] = useState<PreviewConsoleMode>('n64');
+  const [landscapePreview, setLandscapePreview] =
+    useState<LandscapePreviewId>('n64');
   const [scrolled, setScrolled] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({
@@ -234,33 +219,34 @@ export function WebLandingPage({
           <nav className="landing-nav" aria-label={t.landing.navAria}>
             <ul className="landing-nav-links">
               <li>
+                <a href="#apercu">{t.landing.navScreens}</a>
+              </li>
+              <li>
                 <a href="#consoles">{t.landing.navConsoles}</a>
               </li>
               <li>
                 <a href="#comparatif">{t.landing.navCompare}</a>
               </li>
               <li>
-                <a
-                  href={WEBSPELL_PRIVACY_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {t.landing.navPrivacy}
-                </a>
+                <a href="#faq">{t.landing.navFaq}</a>
               </li>
             </ul>
 
             <div className="landing-nav-actions">
-              <button
-                type="button"
+              <a
+                href={lang === 'fr' ? '/en' : '/'}
+                hrefLang={lang === 'fr' ? 'en' : 'fr'}
                 className="landing-icon-btn"
-                onClick={handleToggleLang}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleToggleLang();
+                }}
                 aria-label={lang === 'fr' ? 'Switch to English' : 'Passer en français'}
                 title={lang === 'fr' ? 'English' : 'Français'}
               >
                 <Globe size={16} />
                 <span>{lang.toUpperCase()}</span>
-              </button>
+              </a>
 
               <button
                 type="button"
@@ -296,11 +282,25 @@ export function WebLandingPage({
 
         {mobileNavOpen && (
           <div id="landing-mobile-drawer" className="landing-mobile-drawer">
+            <a href="#apercu" onClick={() => setMobileNavOpen(false)}>
+              {t.landing.navScreens}
+            </a>
             <a href="#consoles" onClick={() => setMobileNavOpen(false)}>
               {t.landing.navConsoles}
             </a>
             <a href="#comparatif" onClick={() => setMobileNavOpen(false)}>
               {t.landing.navCompare}
+            </a>
+            <a href="#faq" onClick={() => setMobileNavOpen(false)}>
+              {t.landing.navFaq}
+            </a>
+            <a
+              href={ANDROID_SOURCE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              {t.landing.footerOpenSource}
             </a>
             <a
               href={WEBSPELL_PRIVACY_URL}
@@ -359,6 +359,23 @@ export function WebLandingPage({
                 <ArrowRight size={16} />
               </button>
             </div>
+
+            <p className="landing-trust-line">
+              <span>{t.landing.trustBadgeOffline}</span>
+              <span className="landing-trust-sep" aria-hidden="true">·</span>
+              <span>{t.landing.trustBadgeNoAds}</span>
+              <span className="landing-trust-sep" aria-hidden="true">·</span>
+              <a
+                href={ANDROID_SOURCE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="landing-trust-link"
+              >
+                <Code2 size={13} aria-hidden="true" />
+                <span>{t.landing.footerOpenSource}</span>
+                <ExternalLink size={11} aria-hidden="true" />
+              </a>
+            </p>
           </div>
 
           {/* Scène interactive reproduisant la vraie coque SéROM */}
@@ -718,6 +735,88 @@ export function WebLandingPage({
           <p className="landing-demo-caption">{t.landing.demoCaption}</p>
         </section>
 
+        {/* Section 2b : Galerie réelle Android (mode paysage interactif + 4 écrans UI) */}
+        <section id="apercu" className="landing-section landing-section-tinted">
+          <div className="landing-section-head">
+            <h2 className="landing-section-title">{t.landing.screensTitle}</h2>
+            <p className="landing-section-copy">{t.landing.screensIntro}</p>
+          </div>
+
+          {(() => {
+            const activeLandscape =
+              t.landing.screensLandscapeItems.find(
+                (item) => item.id === landscapePreview
+              ) ?? t.landing.screensLandscapeItems[0];
+
+            return (
+              <div className="landing-landscape-showcase">
+                <div className="landing-landscape-bar">
+                  <h3 className="landing-landscape-heading">
+                    {t.landing.screensLandscapeHeading}
+                  </h3>
+                  <div
+                    className="landing-mode-segmented landing-landscape-tabs"
+                    role="tablist"
+                    aria-label={t.landing.screensLandscapeTabsAria}
+                  >
+                    {t.landing.screensLandscapeItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={landscapePreview === item.id}
+                        className="landing-mode-tab"
+                        onClick={() => setLandscapePreview(item.id)}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <figure className="landing-landscape-figure">
+                  <div className="landing-landscape-bezel">
+                    <img
+                      src={LANDSCAPE_SCREEN_SRC[activeLandscape.id]}
+                      alt={activeLandscape.alt}
+                      className="landing-landscape-img"
+                      loading="lazy"
+                      decoding="async"
+                      width={1280}
+                      height={610}
+                    />
+                  </div>
+                  <figcaption className="landing-landscape-caption">
+                    {activeLandscape.caption}
+                  </figcaption>
+                </figure>
+              </div>
+            );
+          })()}
+
+          <div className="landing-screens-grid">
+            {t.landing.screensPortraitItems.map((item) => (
+              <figure key={item.id} className="landing-screen-card">
+                <div className="landing-screen-frame">
+                  <img
+                    src={`/media/screens/${item.id}-${lang}.webp`}
+                    alt={item.alt}
+                    className="landing-screen-img"
+                    loading="lazy"
+                    decoding="async"
+                    width={480}
+                    height={1044}
+                  />
+                </div>
+                <figcaption className="landing-screen-meta">
+                  <strong className="landing-screen-title">{item.title}</strong>
+                  <span className="landing-screen-caption">{item.caption}</span>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+
         {/* Section 3 : 9 consoles en grille architecturale */}
         <section id="consoles" className="landing-section">
           <div className="landing-section-head">
@@ -798,6 +897,33 @@ export function WebLandingPage({
           </div>
         </section>
 
+        {/* Section 4b : FAQ courte en accordéon natif (details/summary accessible) */}
+        <section
+          id="faq"
+          className="landing-section landing-section-tinted landing-faq-section"
+          aria-labelledby="landing-faq-heading"
+        >
+          <div className="landing-section-head">
+            <h2 id="landing-faq-heading" className="landing-section-title">
+              {t.landing.faqTitle}
+            </h2>
+            <p className="landing-section-copy">{t.landing.faqIntro}</p>
+          </div>
+
+          <div className="landing-faq-list">
+            {t.landing.faqItems.map((item) => (
+              <details key={item.question} className="landing-faq-item">
+                <summary className="landing-faq-summary">
+                  <span>{item.question}</span>
+                </summary>
+                <div className="landing-faq-answer">
+                  <p>{item.answer}</p>
+                </div>
+              </details>
+            ))}
+          </div>
+        </section>
+
         {/* Section 5 : Appel à l'action final */}
         <section className="landing-section landing-closing">
           <h2 className="landing-section-title">{t.landing.closingTitle}</h2>
@@ -842,6 +968,15 @@ export function WebLandingPage({
             >
               {t.landing.footerWebApp}
             </button>
+            <a
+              href={ANDROID_SOURCE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="landing-footer-link"
+            >
+              <span>{t.landing.footerOpenSource}</span>
+              <ExternalLink size={13} aria-hidden="true" />
+            </a>
             <a
               href={WEBSPELL_LEGAL_URL}
               target="_blank"

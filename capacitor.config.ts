@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
@@ -25,12 +25,11 @@ const config: CapacitorConfig = {
       backgroundColor: '#0c1016',
       showSpinner: false,
     },
-    StatusBar: {
-      overlaysWebView: true,
-      style: 'DARK',
-    },
     SystemBars: {
-      insetsHandling: 'css',
+      // Les insets système et clavier (IME) sont gérés nativement dans MainActivity.kt
+      // pour éviter le double décalage clavier sur Chrome WebView 140+ (Android 15/16).
+      insetsHandling: 'disable',
+      style: 'DARK',
     },
   },
 };

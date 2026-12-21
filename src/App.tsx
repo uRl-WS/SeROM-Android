@@ -1,22 +1,25 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { GameOptionsDialog } from './components/GameOptionsDialog';
+import { GooglePlayGlyph } from './components/GooglePlayGlyph';
 import { LibraryView } from './components/LibraryView';
 import { PlayerView } from './components/PlayerView';
 import { SettingsDialog, type SettingsPageId } from './components/SettingsDialog';
 import { SplashIntroOverlay } from './components/SplashIntroOverlay';
 import { WebLandingPage } from './components/WebLandingPage';
+import { GOOGLE_PLAY_URL } from './data/links';
 import { I18nProvider, useI18n } from './i18n';
 import {
   SeromStorage,
   exitAndroidApp,
-  exportBinaryFile,
   isNativeAndroid,
+  saveBinaryFile,
   setNativeImmersiveMode,
   setNativeStatusBarTheme,
   subscribeAndroidBackButton,
@@ -24,6 +27,7 @@ import {
 import {
   DEFAULT_SETTINGS,
   addRom,
+  deleteAllGameSaves,
   deleteBiosFile,
   deleteRom,
   getBiosStatus,
@@ -35,10 +39,17 @@ import {
   saveBiosFile,
   savePreferredShell,
   saveSettings,
-  saveSram,
+  syncRomsSramFlags,
   toggleRomFavorite,
   updateRomMetadata,
 } from './storage/db';
+import {
+  buildSingleGameSramFileName,
+  exportSingleGameBackupArchive,
+  importSingleGameSave,
+  type ExportBackupResult,
+  type ImportSingleGameSaveResult,
+} from './storage/savesArchive';
 import type {
   AppLanguage,
   AppSettings,
@@ -51,11 +62,18 @@ import type {
 } from './types/serom';
 import { playUiTone } from './utils/haptics';
 import { lookupRomCover } from './utils/coverLookup';
+import { recordSessionAndMaybePromptReview } from './utils/reviewPrompt';
 import {
+  AndroidOnlyConsoleError,
   imageFileToCoverDataUrl,
-  normalizeImportedSram,
   parseImportedRomFile,
 } from './utils/romParser';
+import {
+  buildWebRoutePath,
+  parseWebRoute,
+  syncWebDocumentSeo,
+  type WebViewMode,
+} from './utils/webRoutes';
 
 function applyColorSchemeMeta(scheme: ColorSchemePreference): void {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
@@ -75,6 +93,9 @@ function applyColorSchemeMeta(scheme: ColorSchemePreference): void {
 }
 
 function readInitialLanguagePref(): AppLanguage {
+  if (!isNativeAndroid() && typeof window !== 'undefined') {
+    return parseWebRoute(window.location.pathname, window.location.search).lang;
+  }
   try {
     const saved = localStorage.getItem('serom-language');
     if (saved === 'fr' || saved === 'en') return saved;
@@ -84,19 +105,10 @@ function readInitialLanguagePref(): AppLanguage {
   return 'system';
 }
 
-function readInitialWebView(): 'landing' | 'emulator' {
+function readInitialWebView(): WebViewMode {
   if (isNativeAndroid()) return 'emulator';
   if (typeof window === 'undefined') return 'landing';
-  const path = window.location.pathname.toLowerCase();
-  const params = new URLSearchParams(window.location.search);
-  if (
-    path.startsWith('/play') ||
-    path.startsWith('/app') ||
-    params.get('mode') === 'play'
-  ) {
-    return 'emulator';
-  }
-  return 'landing';
+  return parseWebRoute(window.location.pathname, window.location.search).view;
 }
 
 const EMPTY_BIOS_STATUS: BiosStatus = {
@@ -122,7 +134,7 @@ function AppShell({
   initialCounts,
   libraryReady,
 }: AppShellProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [roms, setRoms] = useState<RomMetadata[]>(initialRoms);
   const [saveStateCounts, setSaveStateCounts] =
     useState<Record<string, number>>(initialCounts);
@@ -136,30 +148,126 @@ function AppShell({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>('root');
   const [importingLabel, setImportingLabel] = useState<string | null>(null);
+  const [n64AndroidModalOpen, setN64AndroidModalOpen] = useState(false);
+  const n64DialogRef = useRef<HTMLDialogElement>(null);
   const [webView, setWebView] = useState<'landing' | 'emulator'>(
     readInitialWebView
   );
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const toastRef = useRef<HTMLDivElement>(null);
+
+  // Place le toast dans le Top Layer natif (popover="manual") pour qu'il reste
+  // toujours visible AU-DESSUS des modales <dialog> (Réglages, Fiche jeu, etc.).
+  useEffect(() => {
+    const el = toastRef.current as
+      | (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void })
+      | null;
+    if (!el || typeof el.showPopover !== 'function') return;
+    if (toast) {
+      try {
+        if (el.matches(':popover-open')) {
+          el.hidePopover?.();
+        }
+        el.showPopover();
+      } catch {
+        // Fallback CSS z-index classique si popover indisponible
+      }
+    }
+  }, [toast]);
+  const activeSessionStartRef = useRef<number | null>(null);
+
+  // Ouverture/fermeture propre de la modale native <dialog> N64 sur Web
+  useEffect(() => {
+    const dialog = n64DialogRef.current;
+    if (!dialog) return;
+    if (n64AndroidModalOpen) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [n64AndroidModalOpen]);
+
+  // Fallback light-dismiss (clic extérieur) lorsque closedby="any" n'est pas supporté (ex. Safari)
+  useEffect(() => {
+    const dialog = n64DialogRef.current;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return (
+        e.clientX < r.left ||
+        e.clientX > r.right ||
+        e.clientY < r.top ||
+        e.clientY > r.bottom
+      );
+    };
+
+    let pressedOutside = false;
+    const onPointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e) && dialog.open) {
+        dialog.close();
+      }
+    };
+
+    dialog.addEventListener('pointerdown', onPointerDown);
+    dialog.addEventListener('pointerup', onPointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', onPointerDown);
+      dialog.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [webView]);
+
+  useEffect(() => {
+    if (isNativeAndroid()) return;
+    syncWebDocumentSeo(webView, lang);
+  }, [webView, lang]);
 
   useEffect(() => {
     if (isNativeAndroid()) return;
     const onPopState = () => {
-      setWebView(readInitialWebView());
+      const nextRoute = parseWebRoute(
+        window.location.pathname,
+        window.location.search
+      );
+      setWebView(nextRoute.view);
+      onUpdateSettings({ language: nextRoute.lang });
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [onUpdateSettings]);
 
-  const navigateWebView = useCallback((next: 'landing' | 'emulator') => {
-    if (isNativeAndroid()) return;
-    setWebView(next);
-    const targetPath = next === 'emulator' ? '/play' : '/';
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({}, '', targetPath);
-    }
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  }, []);
+  const navigateWebView = useCallback(
+    (next: WebViewMode) => {
+      if (isNativeAndroid()) return;
+      setWebView(next);
+      const targetPath = buildWebRoutePath(next, lang);
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    },
+    [lang]
+  );
+
+  const handleWebLanguageChange = useCallback(
+    (nextLang: AppLanguage) => {
+      onUpdateSettings({ language: nextLang });
+      if (isNativeAndroid() || typeof window === 'undefined') return;
+      if (nextLang === 'fr' || nextLang === 'en') {
+        const targetPath = buildWebRoutePath(webView, nextLang);
+        if (window.location.pathname !== targetPath) {
+          window.history.pushState({}, '', targetPath);
+        }
+      }
+    },
+    [onUpdateSettings, webView]
+  );
 
   useEffect(() => {
     setRoms(initialRoms);
@@ -231,6 +339,7 @@ function AppShell({
       let alreadyCount = 0;
       const newlyAdded: RomMetadata[] = [];
       let lastError: string | null = null;
+      let hitAndroidOnlyN64 = false;
 
       try {
         for (const file of list) {
@@ -260,8 +369,12 @@ function AppShell({
             }
             importedCount += 1;
           } catch (err) {
-            lastError =
-              err instanceof Error ? err.message : t.toasts.importError;
+            if (err instanceof AndroidOnlyConsoleError && err.consoleId === 'n64') {
+              hitAndroidOnlyN64 = true;
+            } else {
+              lastError =
+                err instanceof Error ? err.message : t.toasts.importError;
+            }
           }
         }
       } finally {
@@ -314,8 +427,13 @@ function AppShell({
             }
           })();
         }
+      } else if (hitAndroidOnlyN64) {
+        setN64AndroidModalOpen(true);
       } else if (lastError) {
         notify(lastError, 4800);
+      }
+      if (importedCount > 0 && hitAndroidOnlyN64) {
+        setN64AndroidModalOpen(true);
       }
     },
     [notify, settings.soundEffectsEnabled, settings.autoFetchCovers, t]
@@ -500,36 +618,98 @@ function AppShell({
     }
   };
 
-  const handleImportSram = async (romId: string, file: File) => {
-    const normalized = await normalizeImportedSram(file);
-    const updatedAt = await saveSram(romId, normalized);
-    const current = roms.find((r) => r.id === romId);
-    if (current && updatedAt) {
-      syncUpdatedRom({ ...current, hasSram: true, sramUpdatedAt: updatedAt });
-      notify(t.toasts.sramImported);
+  const handleImportGameSave = async (
+    romId: string,
+    file?: File
+  ): Promise<ImportSingleGameSaveResult> => {
+    try {
+      const res = await importSingleGameSave(romId, file);
+      if (res.cancelled) return res;
+      const [nextRoms, nextCounts] = await Promise.all([
+        syncRomsSramFlags(),
+        listSaveStateCountsByRom(),
+      ]);
+      setRoms(nextRoms);
+      setSaveStateCounts(nextCounts);
+      const updated = nextRoms.find((r) => r.id === romId);
+      if (updated) {
+        setOptionsRom((prev) => (prev?.id === romId ? updated : prev));
+      }
+      playUiTone(settings.soundEffectsEnabled, 'save');
+      notify(t.toasts.gameSaveImportedFull(res.sramImported, res.stateCount));
+      return res;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : t.v110.savesScreen.archiveError;
+      notify(msg, 4200);
+      throw err;
     }
   };
 
-  const handleExportSram = async (rom: RomMetadata) => {
+  const handleExportGameArchive = async (
+    rom: RomMetadata
+  ): Promise<ExportBackupResult> => {
+    try {
+      const res = await exportSingleGameBackupArchive(rom);
+      if (!res.cancelled && res.saved) {
+        playUiTone(settings.soundEffectsEnabled, 'save');
+        notify(
+          t.v110.savesScreen.exportSuccess(res.sramCount, res.stateCount)
+        );
+      }
+      return res;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : t.v110.savesScreen.archiveError;
+      notify(msg, 4200);
+      throw err;
+    }
+  };
+
+  const handleDeleteAllGameSaves = async (romId: string) => {
+    const updated = await deleteAllGameSaves(romId);
+    if (updated) {
+      syncUpdatedRom(updated);
+    }
+    await refreshSaveStateCounts();
+    notify(t.toasts.gameSavesDeleted);
+  };
+
+  const handleExportSram = async (
+    rom: RomMetadata
+  ): Promise<{ saved: boolean; cancelled: boolean; displayName?: string }> => {
     const sram = await getSram(rom.id);
     if (!sram) {
       notify(t.toasts.sramNoneToExport);
-      return;
+      return { saved: false, cancelled: true };
     }
-    const baseName = rom.fileName.replace(
-      /\.(gb|gbc|gba|nds|nes|sfc|smc|md|gen|smd|gg|z64|n64|v64)$/i,
-      ''
-    );
-    await exportBinaryFile(
+    const fileName = buildSingleGameSramFileName(rom.consoleId, rom.title);
+    // MIME non générique pour empêcher Android ACTION_CREATE_DOCUMENT d'étiqueter/suffixer le .sav en .bin
+    const saved = await saveBinaryFile(
       sram,
-      `${baseName}.sav`,
-      'application/octet-stream',
-      t.toasts.sramShareTitle
+      fileName,
+      isNativeAndroid() ? 'application/x-sram-save' : 'application/octet-stream'
     );
-    notify(
-      isNativeAndroid() ? t.toasts.sramReadyToShare : t.toasts.sramExported
-    );
+    if (!saved.cancelled && saved.saved) {
+      playUiTone(settings.soundEffectsEnabled, 'save');
+      notify(
+        isNativeAndroid() ? t.toasts.sramReadyToShare : t.toasts.sramExported
+      );
+    }
+    return saved;
   };
+
+  const handleSavesRestored = useCallback(async () => {
+    const [nextRoms, nextCounts] = await Promise.all([
+      syncRomsSramFlags(),
+      listSaveStateCountsByRom(),
+    ]);
+    setRoms(nextRoms);
+    setSaveStateCounts(nextCounts);
+    setOptionsRom((prev) =>
+      prev ? (nextRoms.find((r) => r.id === prev.id) ?? null) : null
+    );
+  }, []);
 
   const handleDeleteRom = async (
     romId: string,
@@ -557,7 +737,7 @@ function AppShell({
         onChangeColorScheme={(scheme) =>
           onUpdateSettings({ colorScheme: scheme })
         }
-        onChangeLanguage={(language) => onUpdateSettings({ language })}
+        onChangeLanguage={handleWebLanguageChange}
         onOpenWebEmulator={() => navigateWebView('emulator')}
       />
     );
@@ -575,6 +755,13 @@ function AppShell({
           onRomUpdated={syncUpdatedRom}
           onNotify={notify}
           onExit={() => {
+            const startedAt = activeSessionStartRef.current;
+            activeSessionStartRef.current = null;
+            const sessionSeconds =
+              startedAt !== null
+                ? Math.floor((Date.now() - startedAt) / 1000)
+                : 0;
+
             setActiveRom(null);
             setLaunchSaveState(null);
             setLaunchSkipAutoResume(false);
@@ -584,6 +771,12 @@ function AppShell({
                 setSaveStateCounts(nextCounts);
               }
             );
+
+            if (sessionSeconds > 0 && isNativeAndroid()) {
+              window.setTimeout(() => {
+                void recordSessionAndMaybePromptReview(sessionSeconds);
+              }, 800);
+            }
           }}
         />
       ) : (
@@ -597,6 +790,7 @@ function AppShell({
           onPickNativeRoms={isNativeAndroid() ? handlePickNativeRoms : undefined}
           onLaunchRom={(rom) => {
             playUiTone(settings.soundEffectsEnabled, 'inject');
+            activeSessionStartRef.current = Date.now();
             setLaunchSaveState(null);
             setLaunchSkipAutoResume(false);
             setActiveRom(rom);
@@ -629,10 +823,12 @@ function AppShell({
         page={settingsPage}
         onNavigate={setSettingsPage}
         settings={settings}
+        roms={roms}
         biosStatus={biosStatus}
         missingCoversCount={roms.filter((r) => !r.coverDataUrl).length}
         onChange={onUpdateSettings}
         onFetchMissingCovers={handleFetchMissingCovers}
+        onSavesRestored={handleSavesRestored}
         onImportBios={handleImportBios}
         onDeleteBios={handleDeleteBios}
         onNotify={notify}
@@ -646,12 +842,14 @@ function AppShell({
         onClose={() => setOptionsRom(null)}
         onPlay={(rom, opts) => {
           playUiTone(settings.soundEffectsEnabled, 'inject');
+          activeSessionStartRef.current = Date.now();
           setLaunchSaveState(null);
           setLaunchSkipAutoResume(Boolean(opts?.skipAutoResume));
           setActiveRom(rom);
         }}
         onPlayFromState={(rom, entry) => {
           playUiTone(settings.soundEffectsEnabled, 'inject');
+          activeSessionStartRef.current = Date.now();
           setLaunchSaveState(entry);
           setLaunchSkipAutoResume(false);
           setActiveRom(rom);
@@ -665,14 +863,75 @@ function AppShell({
         onAutoFetchCover={handleAutoFetchCover}
         onRemoveCover={handleRemoveCover}
         onChangeShell={handleChangeRomShell}
-        onImportSram={handleImportSram}
+        onImportGameSave={handleImportGameSave}
+        onExportGameArchive={handleExportGameArchive}
         onExportSram={handleExportSram}
+        onDeleteAllSaves={handleDeleteAllGameSaves}
         onDelete={handleDeleteRom}
         onNotify={notify}
       />
 
+      {!isNativeAndroid() && (
+        <dialog
+          ref={n64DialogRef}
+          className="web-android-dialog"
+          aria-labelledby="n64-android-dialog-title"
+          {...({ closedby: 'any' } as Record<string, string>)}
+          onClose={() => {
+            if (n64DialogRef.current) {
+              n64DialogRef.current.returnValue = '';
+            }
+            setN64AndroidModalOpen(false);
+          }}
+        >
+          <div className="web-android-dialog-head">
+            <h1 id="n64-android-dialog-title" className="web-android-dialog-title">
+              {t.webCompanion.n64ModalTitle}
+            </h1>
+            <form method="dialog">
+              <button
+                type="submit"
+                value="close"
+                className="web-android-dialog-close"
+                aria-label={t.common.closeWindow}
+              >
+                <X size={16} />
+              </button>
+            </form>
+          </div>
+          <p className="web-android-dialog-body">{t.webCompanion.n64ModalBody}</p>
+          <div className="web-android-dialog-actions">
+            <a
+              href={GOOGLE_PLAY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="landing-cta-primary"
+            >
+              <GooglePlayGlyph size={18} />
+              <span>{t.webCompanion.getAndroidApp}</span>
+            </a>
+            <form method="dialog">
+              <button
+                type="submit"
+                value="dismiss"
+                className="landing-cta-secondary"
+                autoFocus
+              >
+                {t.webCompanion.n64ModalClose}
+              </button>
+            </form>
+          </div>
+        </dialog>
+      )}
+
       {toast && (
-        <div className="serom-toast" role="status" aria-live="polite">
+        <div
+          ref={toastRef}
+          className="serom-toast"
+          role="status"
+          aria-live="polite"
+          {...({ popover: 'manual' } as Record<string, string>)}
+        >
           <span className="serom-toast-dot" aria-hidden="true" />
           <span>{toast}</span>
         </div>
@@ -696,16 +955,27 @@ export function App() {
     void (async () => {
       const [loadedRoms, loadedSettings, loadedBios, loadedCounts] =
         await Promise.all([
-          listRoms(),
+          syncRomsSramFlags(),
           loadSettings(),
           getBiosStatus(),
           listSaveStateCountsByRom(),
         ]);
       setInitialRoms(loadedRoms);
-      setSettings(loadedSettings);
+      // Sur Web, l'URL canonique (/ vs /en, /play vs /en/play) fait autorité pour la langue
+      const syncedSettings: AppSettings =
+        !isNativeAndroid() && typeof window !== 'undefined'
+          ? {
+              ...loadedSettings,
+              language: parseWebRoute(
+                window.location.pathname,
+                window.location.search
+              ).lang,
+            }
+          : loadedSettings;
+      setSettings(syncedSettings);
       setInitialBios(loadedBios);
       setInitialCounts(loadedCounts);
-      applyColorSchemeMeta(loadedSettings.colorScheme);
+      applyColorSchemeMeta(syncedSettings.colorScheme);
       setLibraryReady(true);
     })();
 
@@ -726,6 +996,20 @@ export function App() {
       const next = { ...prev, ...patch };
       if (patch.colorScheme !== undefined) {
         applyColorSchemeMeta(patch.colorScheme);
+      }
+      if (
+        !isNativeAndroid() &&
+        typeof window !== 'undefined' &&
+        (patch.language === 'fr' || patch.language === 'en')
+      ) {
+        const currentRoute = parseWebRoute(
+          window.location.pathname,
+          window.location.search
+        );
+        const targetPath = buildWebRoutePath(currentRoute.view, patch.language);
+        if (window.location.pathname !== targetPath) {
+          window.history.pushState({}, '', targetPath);
+        }
       }
       void saveSettings(next);
       return next;

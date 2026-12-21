@@ -19,12 +19,16 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="SéROM" />
+    <!-- SEO:START -->
     <meta
       name="description"
-      content="SéROM : application Android rétro multi-consoles (9 systèmes du 8 bits au 64 bits 3D) en 60 ips natifs hors-ligne, sans pub, avec émulateur Web léger intégré."
+      content="SéROM (SeROM) : émulateur Android rétro multi-consoles (9 systèmes du 8 bits à la Nintendo 64) en 60 ips natifs hors-ligne, 7 coques dont Minimale, mode paysage, codes de triche .cht gratuits, open source GPLv3, sans pub."
     />
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://serom.app/" />
+    <link rel="alternate" hreflang="fr" href="https://serom.app/" />
+    <link rel="alternate" hreflang="en" href="https://serom.app/en" />
+    <link rel="alternate" hreflang="x-default" href="https://serom.app/" />
 
     <!-- Open Graph / Partage social -->
     <meta property="og:type" content="website" />
@@ -38,14 +42,14 @@
     />
     <meta
       property="og:description"
-      content="Transformez votre téléphone Android en console rétro néo-moderne : 9 systèmes jusqu'au 64 bits 3D en 60 ips hors-ligne, 6 coques interchangeables, sans pub ni compte."
+      content="Transformez votre smartphone Android en console rétro néo-moderne : 9 systèmes jusqu'à la N64 en 60 ips hors-ligne, 7 coques dont Minimale, mode paysage et codes de triche gratuits. Sans pub, open source."
     />
     <meta property="og:image" content="https://serom.app/og-serom.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="SéROM — Console rétro multi-systèmes 60 ips sur Android"
+      content="SéROM (SeROM) — Console rétro multi-systèmes 60 ips sur Android"
     />
 
     <!-- Twitter / X Card -->
@@ -56,21 +60,25 @@
     />
     <meta
       name="twitter:description"
-      content="9 systèmes classiques en 60 ips hors-ligne sur Android, 6 coques néo-rétro, reprise auto et fichiers .sav. Sans pub, 100 % local."
+      content="9 systèmes classiques en 60 ips hors-ligne sur Android, 7 coques néo-rétro, mode paysage, codes .cht gratuits et fichiers .sav. Sans pub, 100 % local."
     />
     <meta name="twitter:image" content="https://serom.app/og-serom.jpg" />
 
-    <!-- Données structurées Schema.org -->
+    <!-- Données structurées Schema.org : Application -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "SéROM",
+        "alternateName": ["SeROM", "Serom"],
         "url": "https://serom.app/",
+        "downloadUrl": "https://play.google.com/store/apps/details?id=com.webspell.serom",
+        "codeRepository": "https://github.com/uRl-WS/SeROM-Android",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
         "image": "https://serom.app/og-serom.jpg",
         "applicationCategory": "GameApplication",
         "operatingSystem": "Android, Web",
-        "description": "Application Android rétro multi-consoles hors-ligne en 60 ips natifs (9 systèmes du 8 bits au 64 bits 3D), sans publicité et 100 % locale.",
+        "description": "Application Android rétro multi-consoles hors-ligne en 60 ips natifs (9 systèmes du 8 bits à la Nintendo 64), 7 coques dont Minimale, mode paysage, codes de triche gratuits et open source GPLv3.",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -78,6 +86,65 @@
         }
       }
     </script>
+
+    <!-- Données structurées Schema.org : FAQ -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Pourquoi aucun jeu n'est fourni avec SéROM ?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "SéROM est un lecteur multi-consoles vierge. Pour respecter le droit d'auteur, aucune ROM ni aucun BIOS propriétaire n'est inclus : vous importez uniquement vos propres sauvegardes de cartouches ou jeux homebrew libres."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Quels formats de fichiers et archives sont acceptés ?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "SéROM accepte les cartouches .gb, .gbc, .gba, .nds, .nes, .sfc, .smc, .md, .gen, .smd, .gg ainsi que .z64, .n64 et .v64 sur Android, directement ou compressées en .zip et .7z."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "SéROM est-il vraiment gratuit, sans publicité et hors-ligne ?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Oui. Toutes les consoles, les 7 coques, les sauvegardes rapides et les codes de triche .cht sont gratuits, sans publicité, sans création de compte et fonctionnent hors-ligne."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Mes sauvegardes .sav sont-elles compatibles et exportables ?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Oui. En plus de la reprise automatique et des sauvegardes rapides, SéROM lit et exporte les sauvegardes universelles .sav, .srm et .dsv compatibles avec les autres émulateurs."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Puis-je jouer avec une manette Bluetooth ou USB ?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Oui. Les manettes Bluetooth et USB standard (Xbox, PlayStation, 8BitDo, Backbone, Razer Kishi...) sont reconnues automatiquement, et les commandes tactiles s'effacent pour libérer l'écran."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Le projet est-il open source et mes données restent-elles privées ?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Oui. Le code source Android est publié sous licence GPLv3 sur GitHub. Vos jeux et sauvegardes restent 100 % stockés localement sur votre appareil, sans traceur ni collecte de données."
+            }
+          }
+        ]
+      }
+    </script>
+    <!-- SEO:END -->
 
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/icons/serom-icon-512.png" />

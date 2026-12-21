@@ -1,14 +1,19 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
 package com.webspell.serom
 
 import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
+import androidx.activity.enableEdgeToEdge
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.getcapacitor.BridgeActivity
 import com.webspell.serom.plugins.SeromEmulatorPlugin
 import com.webspell.serom.plugins.SeromStoragePlugin
@@ -27,10 +32,96 @@ class MainActivity : BridgeActivity() {
         registerPlugin(SeromSystemPlugin::class.java)
         super.onCreate(savedInstanceState)
 
+        // Appelé APRÈS super.onCreate() pour laisser BridgeActivity appliquer AppTheme.NoActionBar
+        // avant toute création du DecorView (évite l'apparition d'une ActionBar native).
+        enableEdgeToEdge()
+        installCleanEdgeToEdgeInsetsListener()
+
         val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         if (isDebuggable) {
             WebView.setWebContentsDebuggingEnabled(true)
         }
+    }
+
+    /**
+     * Filet de sécurité anti-TransactionTooLargeException lors de l'ouverture d'une
+     * activité système (ex. sélecteur SAF ACTION_CREATE_DOCUMENT) : évite qu'un appel
+     * plugin volumineux sérialisé par Capacitor dépasse la limite Binder de 1 Mo.
+     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val maxJsonChars = 200_000
+        val savedOpts = outState.getString("capacitorLastPluginCallOptions")
+        if (savedOpts != null && savedOpts.length > maxJsonChars) {
+            outState.putString("capacitorLastPluginCallOptions", "{}")
+        }
+        val savedBundle = outState.getBundle("capacitorLastPluginCallBundle")
+        val bundleJson = savedBundle?.getString("_json")
+        if (bundleJson != null && bundleJson.length > maxJsonChars) {
+            savedBundle.putString("_json", "{}")
+        }
+    }
+
+    /**
+     * Gère proprement les marges système (encoche, barres) et le clavier virtuel (IME) :
+     * - Sur WebView >= 140 (Android 15/16) : laisse passer les insets système pour `env(safe-area-inset-*)`,
+     *   redimensionne le DecorView UNE seule fois à la hauteur du clavier, et neutralise l'inset IME
+     *   transmis à la WebView afin d'éviter la double réduction (bande noire au-dessus du clavier).
+     * - Sur WebView < 140 : applique les marges système nativement sur le DecorView.
+     */
+    private fun installCleanEdgeToEdgeInsetsListener() {
+        val decorView = window.decorView
+        val webViewSupportsNativeSafeArea = getWebViewMajorVersion() >= 140
+
+        ViewCompat.setOnApplyWindowInsetsListener(decorView) { view, insets ->
+            val systemType =
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            val systemBars = insets.getInsets(systemType)
+            val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+
+            if (webViewSupportsNativeSafeArea) {
+                view.setPadding(0, 0, 0, if (imeVisible) imeInsets.bottom else 0)
+                val effectiveBottom = if (imeVisible) 0 else systemBars.bottom
+                WindowInsetsCompat.Builder(insets)
+                    .setInsets(
+                        systemType,
+                        Insets.of(
+                            systemBars.left,
+                            systemBars.top,
+                            systemBars.right,
+                            effectiveBottom
+                        )
+                    )
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .setVisible(WindowInsetsCompat.Type.ime(), false)
+                    .build()
+            } else {
+                view.setPadding(
+                    systemBars.left,
+                    systemBars.top,
+                    systemBars.right,
+                    if (imeVisible) imeInsets.bottom else systemBars.bottom
+                )
+                WindowInsetsCompat.Builder(insets)
+                    .setInsets(systemType, Insets.NONE)
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .setVisible(WindowInsetsCompat.Type.ime(), false)
+                    .build()
+            }
+        }
+        ViewCompat.requestApplyInsets(decorView)
+    }
+
+    private fun getWebViewMajorVersion(): Int {
+        return runCatching {
+            val pkg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WebView.getCurrentWebViewPackage()
+            } else {
+                null
+            }
+            pkg?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
+        }.getOrDefault(0)
     }
 
     private fun purgeLegacyWebViewServiceWorker() {

@@ -1,14 +1,17 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
+  Archive,
   ArrowLeft,
   Check,
+  ChevronDown,
   Download,
+  HardDrive,
   Image as ImageIcon,
   Pencil,
   Play,
@@ -21,7 +24,12 @@ import {
 } from 'lucide-react';
 import { CONSOLES, SHELL_THEMES } from '../data/shells';
 import { useI18n } from '../i18n';
+import { isNativeAndroid } from '../platform/nativeBridge';
 import { deleteSaveState, listCheats, listSaveStates } from '../storage/db';
+import type {
+  ExportBackupResult,
+  ImportSingleGameSaveResult,
+} from '../storage/savesArchive';
 import type { RomMetadata, SaveStateEntry, ShellThemeId } from '../types/serom';
 import { CartridgeArt } from './CartridgeArt';
 import { CheatsPanel } from './CheatsPanel';
@@ -43,8 +51,15 @@ interface GameOptionsDialogProps {
   onAutoFetchCover: (rom: RomMetadata) => Promise<void>;
   onRemoveCover: (romId: string) => Promise<void>;
   onChangeShell: (romId: string, shellId: ShellThemeId) => Promise<void>;
-  onImportSram: (romId: string, file: File) => Promise<void>;
-  onExportSram: (rom: RomMetadata) => Promise<void>;
+  onImportGameSave: (
+    romId: string,
+    file?: File
+  ) => Promise<ImportSingleGameSaveResult>;
+  onExportGameArchive: (rom: RomMetadata) => Promise<ExportBackupResult>;
+  onExportSram: (
+    rom: RomMetadata
+  ) => Promise<{ saved: boolean; cancelled: boolean; displayName?: string }>;
+  onDeleteAllSaves: (romId: string) => Promise<void>;
   onDelete: (romId: string, options?: { keepSaves?: boolean }) => Promise<void>;
   onNotify?: (message: string) => void;
 }
@@ -63,8 +78,10 @@ export function GameOptionsDialog({
   onAutoFetchCover,
   onRemoveCover,
   onChangeShell,
-  onImportSram,
+  onImportGameSave,
+  onExportGameArchive,
   onExportSram,
+  onDeleteAllSaves,
   onDelete,
   onNotify,
 }: GameOptionsDialogProps) {
@@ -78,11 +95,22 @@ export function GameOptionsDialog({
   const [confirmDeleteStateId, setConfirmDeleteStateId] = useState<
     string | null
   >(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [confirmDeleteAllSaves, setConfirmDeleteAllSaves] = useState(false);
+  const [saveTransferBusy, setSaveTransferBusy] = useState<
+    'export' | 'import' | null
+  >(null);
+  const [saveFeedback, setSaveFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+    detail?: string;
+  } | null>(null);
   const [searchingCover, setSearchingCover] = useState(false);
   const [saveStates, setSaveStates] = useState<SaveStateEntry[]>([]);
   const [cheatsCount, setCheatsCount] = useState(0);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const sramInputRef = useRef<HTMLInputElement>(null);
+  const isAndroid = isNativeAndroid();
   const romId = rom?.id ?? null;
 
   useEffect(() => {
@@ -93,6 +121,9 @@ export function GameOptionsDialog({
       setConfirmDelete(false);
       setKeepSavesOnDelete(true);
       setConfirmDeleteStateId(null);
+      setExportMenuOpen(false);
+      setConfirmDeleteAllSaves(false);
+      setSaveFeedback(null);
       setActiveTab('saves');
       void Promise.all([listSaveStates(romId), listCheats(romId)]).then(
         ([items, cheats]) => {
@@ -136,6 +167,97 @@ export function GameOptionsDialog({
   const spec = CONSOLES[rom.consoleId];
   const activeShell = rom.preferredShell ?? defaultShell;
   const hasAutoSave = saveStates.some((s) => s.isAuto);
+  const hasAnySave = Boolean(rom.hasSram) || saveStates.length > 0;
+
+  const handleImportSingleSave = async (webFile?: File) => {
+    if (saveTransferBusy) return;
+    setSaveTransferBusy('import');
+    setSaveFeedback(null);
+    setExportMenuOpen(false);
+    try {
+      const res = await onImportGameSave(rom.id, webFile);
+      if (!res.cancelled) {
+        const refreshed = await listSaveStates(rom.id);
+        setSaveStates(refreshed);
+        setConfirmDeleteAllSaves(false);
+        setSaveFeedback({
+          kind: 'success',
+          message: t.toasts.gameSaveImportedFull(
+            res.sramImported,
+            res.stateCount
+          ),
+          detail: res.displayName,
+        });
+      }
+    } catch (err) {
+      setSaveFeedback({
+        kind: 'error',
+        message:
+          err instanceof Error ? err.message : t.v110.savesScreen.archiveError,
+      });
+    } finally {
+      setSaveTransferBusy(null);
+    }
+  };
+
+  const handleExportSingleGameZip = async () => {
+    if (saveTransferBusy || !hasAnySave) return;
+    setSaveTransferBusy('export');
+    setSaveFeedback(null);
+    try {
+      const res = await onExportGameArchive(rom);
+      if (!res.cancelled && res.saved) {
+        setExportMenuOpen(false);
+        const detailParts = [
+          res.displayName,
+          res.sizeBytes > 0 ? formatFileSize(res.sizeBytes) : null,
+        ].filter(Boolean);
+        setSaveFeedback({
+          kind: 'success',
+          message: t.v110.savesScreen.exportSuccess(
+            res.sramCount,
+            res.stateCount
+          ),
+          detail: detailParts.length > 0 ? detailParts.join(' · ') : undefined,
+        });
+      }
+    } catch (err) {
+      setSaveFeedback({
+        kind: 'error',
+        message:
+          err instanceof Error ? err.message : t.v110.savesScreen.archiveError,
+      });
+    } finally {
+      setSaveTransferBusy(null);
+    }
+  };
+
+  const handleExportSingleGameSram = async () => {
+    if (saveTransferBusy || !rom.hasSram) return;
+    setSaveTransferBusy('export');
+    setSaveFeedback(null);
+    try {
+      const res = await onExportSram(rom);
+      if (!res.cancelled && res.saved) {
+        setExportMenuOpen(false);
+        setSaveFeedback({
+          kind: 'success',
+          message: isAndroid
+            ? t.toasts.sramReadyToShare
+            : t.toasts.sramExported,
+          detail: res.displayName,
+        });
+      }
+    } catch (err) {
+      setSaveFeedback({
+        kind: 'error',
+        message:
+          err instanceof Error ? err.message : t.v110.savesScreen.archiveError,
+      });
+    } finally {
+      setSaveTransferBusy(null);
+    }
+  };
 
   const handleSaveTitle = async () => {
     const trimmed = titleDraft.trim();
@@ -433,61 +555,199 @@ export function GameOptionsDialog({
       <div className="fullscreen-sheet-body">
         {activeTab === 'saves' && (
           <>
-            {/* Bloc .sav / .srm / .dsv épinglé AU-DESSUS des instantanés */}
+            {/* Bloc sauvegarde & transfert complet de ce jeu (.zip = .sav + instantanés) */}
             <section className="game-sram-card">
               <div className="game-sram-head">
                 <span className="game-sram-title">
                   {t.gameOptions.universalSaveTitle}
                 </span>
                 <span
-                  className={`game-sram-status ${
-                    rom.hasSram ? 'is-present' : ''
+                  className={`game-sram-status tabular-nums ${
+                    hasAnySave ? 'is-present' : ''
                   }`}
                 >
-                  {rom.hasSram
-                    ? t.gameOptions.sramPresent
-                    : t.gameOptions.sramAbsent}
+                  {t.gameOptions.gameBackupSummary(
+                    Boolean(rom.hasSram),
+                    saveStates.length
+                  )}
                 </span>
               </div>
+
+              {/* Pas de filtre accept restrictif pour éviter qu'Android ne grise les .sav/.srm/.dsv/.zip */}
               <input
                 ref={sramInputRef}
                 type="file"
-                accept=".sav,.srm,.dsv"
                 className="sr-only"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) {
-                    void onImportSram(rom.id, file);
-                  }
                   e.target.value = '';
+                  if (file) {
+                    void handleImportSingleSave(file);
+                  }
                 }}
               />
               <div className="dialog-actions-grid">
                 <button
                   type="button"
-                  className="btn-secondary game-sram-btn"
-                  onClick={() => sramInputRef.current?.click()}
+                  className={`btn-secondary game-sram-btn ${
+                    exportMenuOpen ? 'is-expanded' : ''
+                  }`}
+                  aria-expanded={exportMenuOpen}
+                  disabled={!hasAnySave || saveTransferBusy !== null}
+                  onClick={() => {
+                    setSaveFeedback(null);
+                    setConfirmDeleteAllSaves(false);
+                    setExportMenuOpen((prev) => !prev);
+                  }}
                 >
-                  <Upload size={15} />
-                  <span>{t.gameOptions.importSram}</span>
+                  <Download size={15} />
+                  <span>
+                    {saveTransferBusy === 'export'
+                      ? t.v110.savesScreen.exportingBtn
+                      : t.gameOptions.exportBtn}
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className={`game-export-chevron ${
+                      exportMenuOpen ? 'is-open' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
                 </button>
                 <button
                   type="button"
                   className="btn-secondary game-sram-btn"
-                  disabled={!rom.hasSram}
-                  onClick={() => void onExportSram(rom)}
+                  disabled={saveTransferBusy !== null}
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    if (isAndroid) {
+                      void handleImportSingleSave();
+                    } else {
+                      sramInputRef.current?.click();
+                    }
+                  }}
                 >
-                  <Download size={15} />
-                  <span>{t.gameOptions.exportSram}</span>
+                  <Upload size={15} />
+                  <span>
+                    {saveTransferBusy === 'import'
+                      ? t.v110.savesScreen.importingBtn
+                      : t.gameOptions.importBtn}
+                  </span>
                 </button>
               </div>
+
+              {exportMenuOpen && hasAnySave && (
+                <div className="game-export-menu" role="group">
+                  <button
+                    type="button"
+                    className="game-export-choice is-recommended"
+                    disabled={saveTransferBusy !== null}
+                    onClick={() => void handleExportSingleGameZip()}
+                  >
+                    <span className="game-export-choice-icon">
+                      <Archive size={16} />
+                    </span>
+                    <span className="game-export-choice-copy">
+                      <strong>{t.gameOptions.exportZipTitle}</strong>
+                      <span>{t.gameOptions.exportZipDesc}</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="game-export-choice"
+                    disabled={!rom.hasSram || saveTransferBusy !== null}
+                    onClick={() => void handleExportSingleGameSram()}
+                  >
+                    <span className="game-export-choice-icon">
+                      <HardDrive size={16} />
+                    </span>
+                    <span className="game-export-choice-copy">
+                      <strong>{t.gameOptions.exportSramTitle}</strong>
+                      <span>{t.gameOptions.exportSramDesc}</span>
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {saveFeedback && (
+                <div
+                  className={`saves-backup-feedback ${
+                    saveFeedback.kind === 'error' ? 'is-error' : 'is-success'
+                  }`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <Check size={16} aria-hidden="true" />
+                  <div className="saves-backup-feedback-copy">
+                    <strong>{saveFeedback.message}</strong>
+                    {saveFeedback.detail && <span>{saveFeedback.detail}</span>}
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* Grille évolutive 2 colonnes d'instantanés (1 à 10+, carte cliquable en entier) */}
             <section className="dialog-section">
-              <h2 className="dialog-section-title">
-                {t.gameOptions.saveStatesTitle(saveStates.length)}
-              </h2>
+              <div className="game-saves-section-head">
+                <h2 className="dialog-section-title">
+                  {t.gameOptions.saveStatesTitle(saveStates.length)}
+                </h2>
+                {hasAnySave && (
+                  <button
+                    type="button"
+                    className="cheats-delete-all-btn"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      setConfirmDeleteAllSaves((prev) => !prev);
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    <span>{t.gameOptions.deleteAllSaves}</span>
+                  </button>
+                )}
+              </div>
+
+              {confirmDeleteAllSaves && hasAnySave && (
+                <div
+                  className="cheats-confirm-box"
+                  role="alertdialog"
+                  aria-live="polite"
+                >
+                  <div className="cheats-confirm-copy">
+                    <strong>{t.gameOptions.deleteAllSavesConfirmTitle}</strong>
+                    <span>
+                      {t.gameOptions.deleteAllSavesConfirmBody(
+                        Boolean(rom.hasSram),
+                        saveStates.length
+                      )}
+                    </span>
+                  </div>
+                  <div className="cheats-confirm-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary cheats-small-btn"
+                      onClick={() => setConfirmDeleteAllSaves(false)}
+                    >
+                      {t.common.cancel}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-danger cheats-small-btn"
+                      onClick={async () => {
+                        await onDeleteAllSaves(rom.id);
+                        setSaveStates([]);
+                        setConfirmDeleteAllSaves(false);
+                        setExportMenuOpen(false);
+                        setSaveFeedback(null);
+                      }}
+                    >
+                      <Trash2 size={14} />
+                      <span>{t.common.delete}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {saveStates.length === 0 ? (
                 <div className="cheats-empty-box">

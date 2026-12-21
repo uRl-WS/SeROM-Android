@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
@@ -177,10 +177,25 @@ export interface TranslationCatalog {
     seromCartridge: string;
     shellForGame: string;
     universalSaveTitle: string;
+    gameBackupSummary: (hasSram: boolean, statesCount: number) => string;
     sramPresent: string;
     sramAbsent: string;
+    exportBtn: string;
+    importBtn: string;
+    exportZipTitle: string;
+    exportZipDesc: string;
+    exportSramTitle: string;
+    exportSramDesc: string;
     importSram: string;
+    exportGameZip: string;
     exportSram: string;
+    sramOnlyLabel: string;
+    deleteSramAria: string;
+    deleteSramConfirmTitle: string;
+    deleteSramConfirmBody: string;
+    deleteAllSaves: string;
+    deleteAllSavesConfirmTitle: string;
+    deleteAllSavesConfirmBody: (hasSram: boolean, statesCount: number) => string;
     removeCartridge: string;
     confirmDelete: string;
     keepSavesLabel: string;
@@ -320,6 +335,9 @@ export interface TranslationCatalog {
     seromCartridgeRestored: string;
     shellAssigned: string;
     sramImported: string;
+    gameSaveImportedFull: (hasSram: boolean, statesCount: number) => string;
+    sramDeleted: string;
+    gameSavesDeleted: string;
     sramNoneToExport: string;
     sramShareTitle: string;
     sramReadyToShare: string;
@@ -379,6 +397,7 @@ export interface TranslationCatalog {
     emptyStepsTitle: string;
     emptyStep1Title: string;
     emptyStep1Desc: string;
+    emptyStep1DescWeb: string;
     emptyStep2Title: string;
     emptyStep2Desc: string;
     emptyStep3Title: string;
@@ -409,6 +428,10 @@ export interface TranslationCatalog {
       importEmptyToast: string;
       addedToast: string;
       disabledAllToast: string;
+      deleteAll: string;
+      deleteAllConfirmTitle: (n: number) => string;
+      deleteAllConfirmBody: string;
+      deletedAllToast: string;
     };
     settingsGroups: {
       consoleAndControls: string;
@@ -450,6 +473,37 @@ export interface TranslationCatalog {
     savesScreen: {
       autoBackupTitle: string;
       autoBackupDesc: string;
+      archiveTitle: string;
+      archiveDesc: string;
+      archiveSummary: (gamesCount: number, statesCount: number) => string;
+      archiveEmpty: string;
+      exportZipBtn: string;
+      importZipBtn: string;
+      pickerTitle: string;
+      selectAll: string;
+      deselectAll: string;
+      selectedCount: (selected: number, total: number) => string;
+      includeStatesTitle: string;
+      includeStatesDesc: string;
+      sramPill: string;
+      statesPill: (count: number) => string;
+      orphanBadge: string;
+      saveArchiveBtn: (count: number) => string;
+      exportingBtn: string;
+      importingBtn: string;
+      exportSuccess: (sramCount: number, stateCount: number) => string;
+      importSuccess: (sramCount: number, stateCount: number) => string;
+      importSuccessPendingRoms: (
+        sramCount: number,
+        stateCount: number
+      ) => string;
+      archiveError: string;
+      deleteAllBtn: string;
+      deleteAllConfirmTitle: string;
+      deleteAllConfirmBody: (gamesCount: number, statesCount: number) => string;
+      deleteAllConfirmBtn: string;
+      deletingAllBtn: string;
+      deleteAllSuccess: string;
     };
     supportScreen: {
       bugTitle: string;
@@ -496,12 +550,24 @@ export interface TranslationCatalog {
     backToOverview: string;
     noticeTitle: string;
     noticeBody: string;
-    discoverAndroid: string;
+    androidNoticeTitle: string;
+    androidNoticeBody: string;
+    getOnPlayStore: string;
+    getAndroidApp: string;
+    n64ModalTitle: string;
+    n64ModalBody: string;
+    n64ModalClose: string;
+    dsMobileTipTitle: string;
+    dsMobileTipBody: string;
+    dsMobileTipDismiss: string;
+    cheatsGetAndroid: string;
   };
   landing: {
     navAria: string;
+    navScreens: string;
     navConsoles: string;
     navCompare: string;
+    navFaq: string;
     navPrivacy: string;
     navOpenWeb: string;
     menuButtonLabel: string;
@@ -510,6 +576,9 @@ export interface TranslationCatalog {
     ctaAndroidComing: string;
     ctaAndroidReady: string;
     ctaTryWeb: string;
+    trustBadgeOffline: string;
+    trustBadgeNoAds: string;
+    trustBadgeOpenSource: string;
     stageHint: string;
     stageModeN64: string;
     stageModeDs: string;
@@ -520,6 +589,22 @@ export interface TranslationCatalog {
     demoBadge: string;
     demoPlayAria: string;
     demoCaption: string;
+    screensTitle: string;
+    screensIntro: string;
+    screensLandscapeHeading: string;
+    screensLandscapeTabsAria: string;
+    screensLandscapeItems: {
+      id: 'n64' | 'gba' | 'ds';
+      label: string;
+      caption: string;
+      alt: string;
+    }[];
+    screensPortraitItems: {
+      id: 'library' | 'menu' | 'skins' | 'cheats';
+      title: string;
+      caption: string;
+      alt: string;
+    }[];
     consolesTitle: string;
     consolesIntro: string;
     consolesAndroidOnlyNote: string;
@@ -538,6 +623,9 @@ export interface TranslationCatalog {
     compareColAndroid: string;
     compareColWeb: string;
     compareRows: { criterion: string; android: string; web: string }[];
+    faqTitle: string;
+    faqIntro: string;
+    faqItems: { question: string; answer: string }[];
     closingTitle: string;
     closingBody: string;
     closingWebLink: string;
@@ -545,6 +633,7 @@ export interface TranslationCatalog {
     footerDisclaimer: string;
     footerPrivacy: string;
     footerLegal: string;
+    footerOpenSource: string;
     footerWebApp: string;
   };
 }
@@ -708,11 +797,45 @@ const FR: TranslationCatalog = {
     myImage: 'Mon image',
     seromCartridge: 'Cartouche SéROM',
     shellForGame: 'Coque pour ce jeu',
-    universalSaveTitle: 'Sauvegarde universelle (.sav / .srm / .dsv)',
+    universalSaveTitle: 'Sauvegarde & transfert',
+    gameBackupSummary: (hasSram, statesCount) =>
+      hasSram && statesCount > 0
+        ? `Sauvegarde interne + ${statesCount} instantané${statesCount > 1 ? 's' : ''}`
+        : statesCount > 0
+          ? `${statesCount} instantané${statesCount > 1 ? 's' : ''} enregistré${statesCount > 1 ? 's' : ''}`
+          : hasSram
+            ? 'Sauvegarde interne (.sav) enregistrée'
+            : 'Aucune sauvegarde enregistrée pour ce jeu.',
     sramPresent: 'Une sauvegarde de cartouche est enregistrée pour ce jeu.',
     sramAbsent: 'Aucune sauvegarde cartouche encore enregistrée pour ce jeu.',
-    importSram: 'Importer .sav / .dsv',
+    exportBtn: 'Exporter',
+    importBtn: 'Importer',
+    exportZipTitle: 'Archive complète (.zip)',
+    exportZipDesc: 'Sauvegarde interne + instantanés',
+    exportSramTitle: 'Sauvegarde interne (.sav)',
+    exportSramDesc: 'Autres émulateurs (sans instantanés)',
+    importSram: 'Importer (.zip / .sav)',
+    exportGameZip: 'Exporter (.zip)',
     exportSram: 'Exporter .sav',
+    sramOnlyLabel: 'Mémoire cartouche (.sav)',
+    deleteSramAria: 'Supprimer la sauvegarde cartouche (.sav)',
+    deleteSramConfirmTitle: 'Supprimer la sauvegarde cartouche (.sav) ?',
+    deleteSramConfirmBody:
+      'La progression enregistrée dans ce jeu sera définitivement supprimée.',
+    deleteAllSaves: 'Tout supprimer',
+    deleteAllSavesConfirmTitle: 'Supprimer toutes les sauvegardes de ce jeu ?',
+    deleteAllSavesConfirmBody: (hasSram, statesCount) =>
+      hasSram && statesCount > 0
+        ? `Supprime définitivement la sauvegarde cartouche (.sav) et ${
+            statesCount > 1 ? `les ${statesCount} instantanés` : 'l’instantané'
+          }. La cartouche reste dans votre collection.`
+        : hasSram
+          ? 'Supprime définitivement la sauvegarde cartouche (.sav). La cartouche reste dans votre collection.'
+          : `Supprime définitivement ${
+              statesCount > 1
+                ? `les ${statesCount} instantanés`
+                : 'l’instantané'
+            } de ce jeu. La cartouche reste dans votre collection.`,
     removeCartridge: 'Retirer cette cartouche',
     confirmDelete: 'Confirmer la suppression',
     keepSavesLabel: 'Conserver les sauvegardes (.sav et instantanés)',
@@ -861,9 +984,17 @@ const FR: TranslationCatalog = {
     seromCartridgeRestored: 'Cartouche SéROM rétablie',
     shellAssigned: 'Coque associée à ce jeu',
     sramImported: 'Sauvegarde .sav / .srm importée',
+    gameSaveImportedFull: (hasSram, statesCount) =>
+      hasSram && statesCount > 0
+        ? `Sauvegarde importée (.sav + ${statesCount} instantané${statesCount > 1 ? 's' : ''})`
+        : statesCount > 0
+          ? `${statesCount} instantané${statesCount > 1 ? 's' : ''} importé${statesCount > 1 ? 's' : ''}`
+          : 'Sauvegarde .sav / .srm importée',
+    sramDeleted: 'Sauvegarde cartouche (.sav) supprimée',
+    gameSavesDeleted: 'Toutes les sauvegardes de ce jeu ont été supprimées',
     sramNoneToExport: 'Aucune sauvegarde à exporter pour ce jeu',
     sramShareTitle: 'Partager ou enregistrer la sauvegarde',
-    sramReadyToShare: 'Sauvegarde .sav prête au partage',
+    sramReadyToShare: 'Sauvegarde .sav enregistrée',
     sramExported: 'Sauvegarde .sav exportée',
     romRemoved: 'Cartouche retirée',
     romRemovedKeptSaves: 'Cartouche retirée (sauvegardes conservées)',
@@ -946,6 +1077,7 @@ const FR: TranslationCatalog = {
     emptyStepsTitle: 'Prêt à jouer en 30 secondes',
     emptyStep1Title: 'Préparez vos fichiers',
     emptyStep1Desc: '.gba, .nds, .z64, .sfc, .md, .zip ou .7z',
+    emptyStep1DescWeb: '.gba, .gbc, .nds, .sfc, .md, .zip ou .7z',
     emptyStep2Title: 'Importez vos cartouches',
     emptyStep2Desc: 'Touchez « + » pour ajouter un ou plusieurs jeux',
     emptyStep3Title: 'Jouez 100 % hors-ligne',
@@ -980,6 +1112,12 @@ const FR: TranslationCatalog = {
       importEmptyToast: 'Aucun code valide trouvé dans ce fichier .cht.',
       addedToast: 'Code de triche ajouté.',
       disabledAllToast: 'Tous les codes de triche ont été coupés.',
+      deleteAll: 'Tout supprimer',
+      deleteAllConfirmTitle: (n) =>
+        n > 1 ? `Supprimer les ${n} codes ?` : 'Supprimer ce code ?',
+      deleteAllConfirmBody:
+        'Tous les codes de triche enregistrés pour ce jeu seront définitivement retirés.',
+      deletedAllToast: 'Tous les codes de triche ont été supprimés.',
     },
     settingsGroups: {
       consoleAndControls: 'Console & Contrôles',
@@ -1026,6 +1164,54 @@ const FR: TranslationCatalog = {
       autoBackupTitle: 'Conservation & Android Auto Backup',
       autoBackupDesc:
         'Vos sauvegardes .sav sont liées à l’empreinte du jeu : elles sont conservées au retrait (option cochée) et sauvegardées sur votre compte Google si Android Auto Backup est actif.',
+      archiveTitle: 'Archive complète des sauvegardes (.zip)',
+      archiveDesc:
+        'Exportez tout ou partie de vos sauvegardes (.sav et instantanés) dans Mes fichiers, Téléchargements, carte SD ou Drive, et restaurez-les en 1 clic.',
+      archiveSummary: (gamesCount, statesCount) =>
+        statesCount > 0
+          ? `${gamesCount} ${gamesCount > 1 ? 'jeux' : 'jeu'} · ${statesCount} ${statesCount > 1 ? 'instantanés' : 'instantané'}`
+          : `${gamesCount} ${gamesCount > 1 ? 'jeux sauvegardés' : 'jeu sauvegardé'}`,
+      archiveEmpty: 'Aucune sauvegarde locale enregistrée pour le moment.',
+      exportZipBtn: 'Exporter (.zip)',
+      importZipBtn: 'Importer (.zip)',
+      pickerTitle: 'Choisir les jeux à exporter',
+      selectAll: 'Tout sélectionner',
+      deselectAll: 'Tout désélectionner',
+      selectedCount: (selected, total) => `${selected} / ${total}`,
+      includeStatesTitle: 'Inclure les instantanés',
+      includeStatesDesc:
+        'Ajoute les sauvegardes rapides (.state) et leurs aperçus (archive plus lourde sur DS / N64)',
+      sramPill: '.sav',
+      statesPill: (count) => `${count} inst.`,
+      orphanBadge: 'Cartouche retirée',
+      saveArchiveBtn: (count) =>
+        `Enregistrer l’archive .zip (${count})`,
+      exportingBtn: 'Création de l’archive…',
+      importingBtn: 'Restauration…',
+      exportSuccess: (sramCount, stateCount) =>
+        stateCount > 0
+          ? `Archive enregistrée (${sramCount} .sav · ${stateCount} instantané${stateCount > 1 ? 's' : ''}).`
+          : `Archive enregistrée (${sramCount} sauvegarde${sramCount > 1 ? 's' : ''} .sav).`,
+      importSuccess: (sramCount, stateCount) =>
+        stateCount > 0
+          ? `Restauration réussie : ${sramCount} .sav et ${stateCount} instantané${stateCount > 1 ? 's' : ''}.`
+          : `Restauration réussie : ${sramCount} sauvegarde${sramCount > 1 ? 's' : ''} .sav.`,
+      importSuccessPendingRoms: (sramCount, stateCount) =>
+        `Restauré (${sramCount} .sav · ${stateCount} inst.) : réimportez vos cartouches pour les retrouver automatiquement.`,
+      archiveError: 'Impossible de traiter cette archive de sauvegardes.',
+      deleteAllBtn: 'Tout supprimer',
+      deleteAllConfirmTitle: 'Supprimer toutes les sauvegardes ?',
+      deleteAllConfirmBody: (gamesCount, statesCount) =>
+        `Supprime définitivement les sauvegardes .sav et les instantanés de ${gamesCount} ${
+          gamesCount > 1 ? 'jeux' : 'jeu'
+        }${
+          statesCount > 0
+            ? ` (${statesCount} instantané${statesCount > 1 ? 's' : ''})`
+            : ''
+        }. Vos jeux (ROMs) et jaquettes sont conservés.`,
+      deleteAllConfirmBtn: 'Tout supprimer',
+      deletingAllBtn: 'Suppression…',
+      deleteAllSuccess: 'Toutes les sauvegardes ont été supprimées.',
     },
     supportScreen: {
       bugTitle: 'Signaler un bug',
@@ -1185,28 +1371,46 @@ const FR: TranslationCatalog = {
       },
     ],
   },
-  privacyPolicyLabel: 'Politique de confidentialité WebSpell',
+  privacyPolicyLabel: 'Politique de confidentialité WebSPELL',
   androidSourceCodeLabel: 'Code source Android (GPLv3)',
   webCompanion: {
     backToOverview: 'Présentation Android',
     noticeTitle: 'Version navigateur légère',
     noticeBody:
-      'Idéale pour dépanner sur jeux 8 et 16 bits. Les limites du navigateur réduisent les performances sur les jeux 3D lourds et excluent la N64.',
-    discoverAndroid: 'Voir la version Android',
+      'Idéale sur ordinateur pour dépanner en 8 et 16 bits. Sur smartphone, l’application Android offre les 60 ips natifs, la N64 et les codes de triche.',
+    androidNoticeTitle: 'Vous êtes sur Android',
+    androidNoticeBody:
+      'Passez sur l’application Google Play pour les 60 ips natifs, le plein écran sans barre navigateur, la N64 et les codes de triche gratuits.',
+    getOnPlayStore: 'Google Play',
+    getAndroidApp: 'Télécharger sur Google Play',
+    n64ModalTitle: 'Nintendo 64 disponible sur l’application Android',
+    n64ModalBody:
+      'Les cartouches Nintendo 64 (.z64, .n64, .v64) nécessitent le moteur 3D natif OpenGL ES 3 que le navigateur ne peut pas exécuter avec fluidité. Retrouvez la N64 en 60 ips gratuits sur Google Play.',
+    n64ModalClose: 'Continuer sur le Web',
+    dsMobileTipTitle: 'Astuce Nintendo DS sur Android',
+    dsMobileTipBody:
+      'La DS tourne en 60 ips natifs sans limite mémoire ni ralentissement sur l’application Google Play.',
+    dsMobileTipDismiss: 'Fermer l’astuce',
+    cheatsGetAndroid: 'Ouvrir sur Google Play',
   },
   landing: {
     navAria: 'Navigation principale',
+    navScreens: 'Aperçu',
     navConsoles: 'Consoles',
     navCompare: 'Android vs Web',
+    navFaq: 'FAQ',
     navPrivacy: 'Confidentialité',
     navOpenWeb: 'Émulateur en ligne',
     menuButtonLabel: 'Menu',
     heroTitle: 'Votre ludothèque rétro dans une vraie coque Android',
     heroSubtitle:
-      'Neuf consoles de la 8 bits à la Nintendo 64 en 60 ips natifs hors-ligne. Zéro pub, zéro compte, 100 % local.',
+      'Neuf consoles de la 8 bits à la Nintendo 64 en 60 ips natifs hors-ligne, 7 coques dont Minimale et codes de triche gratuits. Zéro pub, open source.',
     ctaAndroidComing: 'Bientôt sur Google Play',
     ctaAndroidReady: 'Télécharger sur Google Play',
     ctaTryWeb: 'Essayer la version Web légère',
+    trustBadgeOffline: '100 % local',
+    trustBadgeNoAds: 'Zéro pub',
+    trustBadgeOpenSource: 'Code source (GPLv3)',
     stageHint: 'Testez le stick tactile et changez de coque en direct',
     stageModeN64: 'Nintendo 64',
     stageModeDs: 'Double écran DS',
@@ -1214,11 +1418,62 @@ const FR: TranslationCatalog = {
     stagePlayNote: 'Rendu natif C++ ARM64 sur Android',
     demoTitle: 'Voir SéROM en action',
     demoSubtitle:
-      'Gameplay 60 ips, changement de coque en direct et double écran tactile capturés directement sur smartphone Android.',
-    demoBadge: '0:27 · 60 ips · Capturé sur Android',
+      'Gameplay 60 ips en portrait et mode paysage, 7 coques dont Minimale, menu pause verre dépoli et codes de triche capturés sur Android.',
+    demoBadge: '0:30 · 60 ips · Capturé sur Android',
     demoPlayAria: 'Lancer la vidéo de démonstration SéROM',
     demoCaption:
       'Enregistré sur Android avec des jeux homebrews libres : Mission: Lost Control (N64), Goodboy Galaxy (GBA) et POWDER (DS).',
+    screensTitle: 'L’application en vrai, sur Android',
+    screensIntro:
+      'Conçue pour lancer vos jeux en deux secondes, en portrait comme en paysage, avec une interface moderne qui s’efface quand vous jouez.',
+    screensLandscapeHeading: 'Mode paysage plein cadre',
+    screensLandscapeTabsAria: 'Choisir un aperçu en mode paysage',
+    screensLandscapeItems: [
+      {
+        id: 'n64',
+        label: 'N64 3D · Sérum Lime',
+        caption: 'Stick analogique circulaire, boutons C/Z dédiés et rendu natif OpenGL ES 3 en 60 ips.',
+        alt: 'Capture réelle de SéROM en mode paysage Nintendo 64 avec coque Sérum Lime',
+      },
+      {
+        id: 'gba',
+        label: 'GBA · Coque Minimale',
+        caption: 'Mode Minimale transparent : écran maximal et boutons translucides à opacité réglable.',
+        alt: 'Capture réelle de SéROM en mode paysage GBA avec coque Minimale transparente',
+      },
+      {
+        id: 'ds',
+        label: 'DS · Côte à côte',
+        caption: 'Double écran Nintendo DS côte à côte en paysage avec stylet tactile calibré.',
+        alt: 'Capture réelle de SéROM en mode paysage Nintendo DS double écran côte à côte',
+      },
+    ],
+    screensPortraitItems: [
+      {
+        id: 'library',
+        title: 'Collection & jaquettes',
+        caption: 'Tri par console, favoris, recherche rapide et récupération automatique des pochettes.',
+        alt: 'Bibliothèque locale SéROM sur Android avec jaquettes et filtres consoles',
+      },
+      {
+        id: 'menu',
+        title: 'Menu pause verre dépoli',
+        caption: 'Sauvegardes rapides, avance ×2, capture sans touches et bascule d’orientation en un geste.',
+        alt: 'Menu pause verre dépoli SéROM avec sauvegardes rapides et outils de partie',
+      },
+      {
+        id: 'skins',
+        title: '7 coques + mode Minimale',
+        caption: 'Changez de coque en pleine partie et ajustez l’opacité du mode transparent.',
+        alt: 'Sélecteur des 7 coques en direct dans SéROM dont la coque Minimale transparente',
+      },
+      {
+        id: 'cheats',
+        title: 'Codes de triche gratuits',
+        caption: 'Saisie manuelle ou import .cht sans paywall, activables en direct sur Android.',
+        alt: 'Écran des codes de triche gratuits SéROM avec saisie manuelle et import .cht',
+      },
+    ],
     consolesTitle: 'Neuf systèmes classiques, un seul écrin',
     consolesIntro:
       'Importez vos propres cartouches ou archives .zip et .7z. SéROM range automatiquement vos jeux, récupère leurs jaquettes et adapte la coque tactile à chaque console.',
@@ -1270,15 +1525,19 @@ const FR: TranslationCatalog = {
     features: [
       {
         title: 'Reprise automatique à la seconde près',
-        body: 'Votre partie s’enregistre automatiquement quand vous quittez et reprend instantanément à la réouverture, en plus de vos sauvegardes rapides et fichiers .sav exportables.',
+        body: 'Votre partie s’enregistre automatiquement dès que vous quittez ou recevez un appel, en plus des sauvegardes rapides et fichiers .sav exportables.',
       },
       {
-        title: 'Six coques néo-rétro et disposition libre',
-        body: 'Sérum Lime, Labo 89, Corail Pop, Fumé Translucide, Indigo Arcade ou Obsidienne. Déplacez et redimensionnez chaque bloc tactile, ou passez sur manette Bluetooth.',
+        title: 'Sept coques néo-rétro, Minimale & paysage',
+        body: 'Sérum Lime, Labo 89, Corail Pop, Fumé Translucide, Indigo Arcade, Obsidienne et Minimale transparente. Personnalisez chaque touche ou jouez à la manette Bluetooth.',
       },
       {
-        title: 'Zéro pub, zéro compte, zéro ROM fournie',
-        body: 'SéROM fonctionne entièrement hors-ligne sur vos propres fichiers légaux. Vos cartouches, jaquettes et sauvegardes ne quittent jamais votre appareil.',
+        title: 'Codes de triche gratuits sans paywall',
+        body: 'Ajoutez vos propres codes manuellement ou importez vos fichiers .cht et activez-les en pleine partie sur Android, sans abonnement ni option payante.',
+      },
+      {
+        title: '100 % local, zéro pub & open source GPLv3',
+        body: 'Aucune ROM ni aucun compte requis. Vos cartouches et sauvegardes restent strictement sur votre appareil et le code Android est vérifiable sur GitHub.',
       },
     ],
     compareTitle: 'Pourquoi choisir l’application Android',
@@ -1305,6 +1564,11 @@ const FR: TranslationCatalog = {
         web: 'Ralentissements fréquents sur jeux 3D lourds et RAM navigateur limitée',
       },
       {
+        criterion: 'Codes de triche (.cht)',
+        android: 'Gratuits en direct : saisie manuelle et import .cht inclus',
+        web: 'Non pris en charge dans le moteur navigateur',
+      },
+      {
         criterion: 'Consoles 8 et 16 bits',
         android: 'Exécution native sans latence audio',
         web: 'Jouable pour dépanner sur jeux légers, idéalement sur ordinateur',
@@ -1320,6 +1584,41 @@ const FR: TranslationCatalog = {
         web: 'Stockage IndexedDB plafonné et potentiellement vidé par le navigateur',
       },
     ],
+    faqTitle: 'Questions fréquentes',
+    faqIntro:
+      'L’essentiel pour démarrer sereinement avant d’installer SéROM.',
+    faqItems: [
+      {
+        question: 'Pourquoi aucun jeu n’est fourni avec SéROM ?',
+        answer:
+          'SéROM est un lecteur multi-consoles vierge. Pour respecter le droit d’auteur, aucune ROM ni aucun BIOS propriétaire n’est inclus : vous importez uniquement vos propres sauvegardes de cartouches ou jeux homebrew libres.',
+      },
+      {
+        question: 'Quels formats de fichiers et archives sont acceptés ?',
+        answer:
+          'SéROM accepte les cartouches .gb, .gbc, .gba, .nds, .nes, .sfc, .smc, .md, .gen, .smd, .gg ainsi que .z64, .n64 et .v64 sur Android, directement ou compressées en .zip et .7z.',
+      },
+      {
+        question: 'SéROM est-il vraiment gratuit, sans publicité et hors-ligne ?',
+        answer:
+          'Oui. Toutes les consoles, les 7 coques, les sauvegardes rapides et les codes de triche .cht sont gratuits, sans publicité, sans création de compte et fonctionnent hors-ligne.',
+      },
+      {
+        question: 'Mes sauvegardes .sav sont-elles compatibles et exportables ?',
+        answer:
+          'Oui. En plus de la reprise automatique et des sauvegardes rapides, SéROM lit et exporte les sauvegardes universelles .sav, .srm et .dsv compatibles avec les autres émulateurs.',
+      },
+      {
+        question: 'Puis-je jouer avec une manette Bluetooth ou USB ?',
+        answer:
+          'Oui. Les manettes Bluetooth et USB standard (Xbox, PlayStation, 8BitDo, Backbone, Razer Kishi...) sont reconnues automatiquement, et les commandes tactiles s’effacent pour libérer l’écran.',
+      },
+      {
+        question: 'Le projet est-il open source et mes données restent-elles privées ?',
+        answer:
+          'Oui. Le code source Android est publié sous licence GPLv3 sur GitHub. Vos jeux et sauvegardes restent 100 % stockés localement sur votre appareil, sans traceur ni collecte de données.',
+      },
+    ],
     closingTitle: 'Prêt à lancer une cartouche dès maintenant',
     closingBody:
       'Téléchargez gratuitement SéROM sur Google Play pour profiter des 9 consoles en 60 ips natifs hors-ligne, ou essayez l’émulateur en ligne sur vos jeux 8 et 16 bits.',
@@ -1330,6 +1629,7 @@ const FR: TranslationCatalog = {
       'Nintendo 64, Nintendo DS, Mega Drive et Game Gear sont des marques déposées de leurs propriétaires respectifs. SéROM est un projet indépendant non affilié à aucun constructeur.',
     footerPrivacy: 'Politique de confidentialité',
     footerLegal: 'Mentions légales',
+    footerOpenSource: 'Code source (GPLv3)',
     footerWebApp: 'Émulateur en ligne',
   },
 };
@@ -1490,11 +1790,43 @@ const EN: TranslationCatalog = {
     myImage: 'My image',
     seromCartridge: 'SéROM cartridge',
     shellForGame: 'Skin for this game',
-    universalSaveTitle: 'Universal save (.sav / .srm / .dsv)',
+    universalSaveTitle: 'Backup & transfer',
+    gameBackupSummary: (hasSram, statesCount) =>
+      hasSram && statesCount > 0
+        ? `In-game save + ${statesCount} state${statesCount > 1 ? 's' : ''}`
+        : statesCount > 0
+          ? `${statesCount} save state${statesCount > 1 ? 's' : ''} stored`
+          : hasSram
+            ? 'In-game save (.sav) stored'
+            : 'No saves recorded yet for this game.',
     sramPresent: 'Cartridge save data is stored for this game.',
     sramAbsent: 'No cartridge save data recorded yet for this game.',
-    importSram: 'Import .sav / .dsv',
+    exportBtn: 'Export',
+    importBtn: 'Import',
+    exportZipTitle: 'Full backup (.zip)',
+    exportZipDesc: 'In-game save + save states',
+    exportSramTitle: 'In-game save (.sav)',
+    exportSramDesc: 'Other emulators (no save states)',
+    importSram: 'Import (.zip / .sav)',
+    exportGameZip: 'Export (.zip)',
     exportSram: 'Export .sav',
+    sramOnlyLabel: 'Cartridge memory (.sav)',
+    deleteSramAria: 'Delete cartridge save (.sav)',
+    deleteSramConfirmTitle: 'Delete cartridge save (.sav)?',
+    deleteSramConfirmBody:
+      'In-game progress stored on this cartridge will be permanently deleted.',
+    deleteAllSaves: 'Delete all',
+    deleteAllSavesConfirmTitle: 'Delete all saves for this game?',
+    deleteAllSavesConfirmBody: (hasSram, statesCount) =>
+      hasSram && statesCount > 0
+        ? `Permanently deletes the cartridge save (.sav) and ${
+            statesCount > 1 ? `all ${statesCount} save states` : '1 save state'
+          }. Your ROM stays in your collection.`
+        : hasSram
+          ? 'Permanently deletes the cartridge save (.sav). Your ROM stays in your collection.'
+          : `Permanently deletes ${
+              statesCount > 1 ? `all ${statesCount} save states` : '1 save state'
+            } for this game. Your ROM stays in your collection.`,
     removeCartridge: 'Remove cartridge',
     confirmDelete: 'Confirm removal',
     keepSavesLabel: 'Keep save data (.sav and save states)',
@@ -1641,9 +1973,17 @@ const EN: TranslationCatalog = {
     seromCartridgeRestored: 'SéROM cartridge restored',
     shellAssigned: 'Skin set for this game',
     sramImported: '.sav / .srm save imported',
+    gameSaveImportedFull: (hasSram, statesCount) =>
+      hasSram && statesCount > 0
+        ? `Save imported (.sav + ${statesCount} state${statesCount > 1 ? 's' : ''})`
+        : statesCount > 0
+          ? `${statesCount} save state${statesCount > 1 ? 's' : ''} imported`
+          : '.sav / .srm save imported',
+    sramDeleted: 'Cartridge save (.sav) deleted',
+    gameSavesDeleted: 'All saves for this game have been deleted',
     sramNoneToExport: 'No save data to export for this game',
     sramShareTitle: 'Share or save cartridge backup',
-    sramReadyToShare: '.sav backup ready to share',
+    sramReadyToShare: '.sav backup saved',
     sramExported: '.sav backup exported',
     romRemoved: 'Cartridge removed',
     romRemovedKeptSaves: 'Cartridge removed (saves kept)',
@@ -1718,6 +2058,7 @@ const EN: TranslationCatalog = {
     emptyStepsTitle: 'Ready to play in 30 seconds',
     emptyStep1Title: 'Prepare your files',
     emptyStep1Desc: '.gba, .nds, .z64, .sfc, .md, .zip or .7z',
+    emptyStep1DescWeb: '.gba, .gbc, .nds, .sfc, .md, .zip or .7z',
     emptyStep2Title: 'Import cartridges',
     emptyStep2Desc: 'Tap "+" to add one or multiple games',
     emptyStep3Title: 'Play 100% offline',
@@ -1751,6 +2092,12 @@ const EN: TranslationCatalog = {
       importEmptyToast: 'No valid codes found in this .cht file.',
       addedToast: 'Cheat code added.',
       disabledAllToast: 'All cheat codes disabled.',
+      deleteAll: 'Delete all',
+      deleteAllConfirmTitle: (n) =>
+        n > 1 ? `Delete all ${n} codes?` : 'Delete this code?',
+      deleteAllConfirmBody:
+        'All cheat codes saved for this game will be permanently removed.',
+      deletedAllToast: 'All cheat codes deleted.',
     },
     settingsGroups: {
       consoleAndControls: 'Console & Controls',
@@ -1797,6 +2144,53 @@ const EN: TranslationCatalog = {
       autoBackupTitle: 'Save persistence & Android Auto Backup',
       autoBackupDesc:
         'Your .sav files are linked to each game fingerprint: kept on removal when checked, and backed up via Google Android Auto Backup if enabled on your device.',
+      archiveTitle: 'Full saves backup (.zip)',
+      archiveDesc:
+        'Export all or selected game saves (.sav & save states) to My Files, Downloads, SD card or Drive, and restore them in one tap.',
+      archiveSummary: (gamesCount, statesCount) =>
+        statesCount > 0
+          ? `${gamesCount} ${gamesCount > 1 ? 'games' : 'game'} · ${statesCount} ${statesCount > 1 ? 'states' : 'state'}`
+          : `${gamesCount} ${gamesCount > 1 ? 'saved games' : 'saved game'}`,
+      archiveEmpty: 'No local saves recorded yet.',
+      exportZipBtn: 'Export (.zip)',
+      importZipBtn: 'Import (.zip)',
+      pickerTitle: 'Choose games to export',
+      selectAll: 'Select all',
+      deselectAll: 'Deselect all',
+      selectedCount: (selected, total) => `${selected} / ${total}`,
+      includeStatesTitle: 'Include save states',
+      includeStatesDesc:
+        'Adds quick save states (.state) and thumbnails (larger archive for DS / N64)',
+      sramPill: '.sav',
+      statesPill: (count) => `${count} ${count > 1 ? 'states' : 'state'}`,
+      orphanBadge: 'Removed ROM',
+      saveArchiveBtn: (count) => `Save .zip archive (${count})`,
+      exportingBtn: 'Building archive…',
+      importingBtn: 'Restoring…',
+      exportSuccess: (sramCount, stateCount) =>
+        stateCount > 0
+          ? `Archive saved (${sramCount} .sav · ${stateCount} state${stateCount > 1 ? 's' : ''}).`
+          : `Archive saved (${sramCount} .sav save${sramCount > 1 ? 's' : ''}).`,
+      importSuccess: (sramCount, stateCount) =>
+        stateCount > 0
+          ? `Restored ${sramCount} .sav and ${stateCount} save state${stateCount > 1 ? 's' : ''}.`
+          : `Restored ${sramCount} .sav save${sramCount > 1 ? 's' : ''}.`,
+      importSuccessPendingRoms: (sramCount, stateCount) =>
+        `Restored (${sramCount} .sav · ${stateCount} states): re-import your ROMs to reconnect them automatically.`,
+      archiveError: 'Could not process this saves archive.',
+      deleteAllBtn: 'Delete all',
+      deleteAllConfirmTitle: 'Delete all saves?',
+      deleteAllConfirmBody: (gamesCount, statesCount) =>
+        `Permanently deletes .sav files and save states for ${gamesCount} ${
+          gamesCount > 1 ? 'games' : 'game'
+        }${
+          statesCount > 0
+            ? ` (${statesCount} save state${statesCount > 1 ? 's' : ''})`
+            : ''
+        }. Your ROMs and covers remain untouched.`,
+      deleteAllConfirmBtn: 'Delete all',
+      deletingAllBtn: 'Deleting…',
+      deleteAllSuccess: 'All saves have been deleted.',
     },
     supportScreen: {
       bugTitle: 'Report a bug',
@@ -1956,43 +2350,112 @@ const EN: TranslationCatalog = {
       },
     ],
   },
-  privacyPolicyLabel: 'WebSpell Privacy Policy',
+  privacyPolicyLabel: 'WebSPELL Privacy Policy',
   androidSourceCodeLabel: 'Android source code (GPLv3)',
   webCompanion: {
     backToOverview: 'Android overview',
     noticeTitle: 'Lightweight browser mode',
     noticeBody:
-      'Handy for quick 8-bit and 16-bit sessions. Browser limits reduce performance on heavy 3D games and exclude N64.',
-    discoverAndroid: 'View Android app',
+      'Handy on desktop for quick 8-bit and 16-bit play. On phones, the Android app adds native 60fps, N64 and free cheat codes.',
+    androidNoticeTitle: 'You’re on Android',
+    androidNoticeBody:
+      'Switch to the Google Play app for native 60fps, immersive fullscreen, Nintendo 64 and free cheat codes.',
+    getOnPlayStore: 'Google Play',
+    getAndroidApp: 'Get it on Google Play',
+    n64ModalTitle: 'Nintendo 64 requires the Android app',
+    n64ModalBody:
+      'Nintendo 64 cartridges (.z64, .n64, .v64) need a native OpenGL ES 3 engine that web browsers cannot run smoothly. Play N64 at native 60fps for free on Google Play.',
+    n64ModalClose: 'Stay on Web',
+    dsMobileTipTitle: 'Nintendo DS tip for Android',
+    dsMobileTipBody:
+      'DS runs at native 60fps with no browser memory limits or stutters on the Google Play app.',
+    dsMobileTipDismiss: 'Dismiss tip',
+    cheatsGetAndroid: 'Get on Google Play',
   },
   landing: {
     navAria: 'Primary navigation',
+    navScreens: 'Preview',
     navConsoles: 'Consoles',
     navCompare: 'Android vs Web',
+    navFaq: 'FAQ',
     navPrivacy: 'Privacy',
     navOpenWeb: 'Online emulator',
     menuButtonLabel: 'Menu',
     heroTitle: 'Your retro library inside a true Android shell',
     heroSubtitle:
-      'Nine consoles from 8-bit handhelds to Nintendo 64 at native 60 fps offline. Zero ads, zero accounts, 100% local.',
+      'Nine consoles from 8-bit handhelds to Nintendo 64 at native 60fps offline, 7 shells including Minimal and free cheat codes. Zero ads, open source.',
     ctaAndroidComing: 'Coming soon on Google Play',
     ctaAndroidReady: 'Get it on Google Play',
     ctaTryWeb: 'Try the lightweight web version',
+    trustBadgeOffline: '100% local',
+    trustBadgeNoAds: 'Zero ads',
+    trustBadgeOpenSource: 'Source code (GPLv3)',
     stageHint: 'Drag the analog stick and switch shells live',
     stageModeN64: 'Nintendo 64',
     stageModeDs: 'Dual-screen DS',
-    stageShellAria: 'Choose a SéROM shell',
+    stageShellAria: 'Choose a SeROM shell',
     stagePlayNote: 'Native ARM64 C++ engine on Android',
-    demoTitle: 'See SéROM in action',
+    demoTitle: 'See SeROM in action',
     demoSubtitle:
-      'Real 60fps gameplay, live shell switching and dual-screen touch controls recorded straight on an Android phone.',
-    demoBadge: '0:27 · 60fps · Recorded on Android',
-    demoPlayAria: 'Play SéROM demo video',
+      'Real 60fps gameplay in portrait and landscape, 7 shells including Minimal, frosted pause menu and free cheats recorded straight on Android.',
+    demoBadge: '0:30 · 60fps · Recorded on Android',
+    demoPlayAria: 'Play SeROM demo video',
     demoCaption:
       'Recorded on Android using free indie homebrews: Mission: Lost Control (N64), Goodboy Galaxy (GBA) and POWDER (DS).',
+    screensTitle: 'The real app, on Android',
+    screensIntro:
+      'Built to get you playing in two taps, in portrait or landscape, with a clean UI that stays out of your way.',
+    screensLandscapeHeading: 'Full-width landscape mode',
+    screensLandscapeTabsAria: 'Choose a landscape preview',
+    screensLandscapeItems: [
+      {
+        id: 'n64',
+        label: 'N64 3D · Serum Lime',
+        caption: 'Circular touch analog stick, dedicated C/Z buttons and native OpenGL ES 3 at 60fps.',
+        alt: 'Real SeROM screenshot in Nintendo 64 landscape mode with Serum Lime shell',
+      },
+      {
+        id: 'gba',
+        label: 'GBA · Minimal Shell',
+        caption: 'Transparent Minimal mode: maximum screen size with adjustable translucent controls.',
+        alt: 'Real SeROM screenshot in GBA landscape mode with Minimal transparent shell',
+      },
+      {
+        id: 'ds',
+        label: 'DS · Side-by-side',
+        caption: 'Dual-screen Nintendo DS side by side in landscape with calibrated stylus touch.',
+        alt: 'Real SeROM screenshot in Nintendo DS side-by-side landscape mode',
+      },
+    ],
+    screensPortraitItems: [
+      {
+        id: 'library',
+        title: 'Local library & box art',
+        caption: 'Console filters, favorites, quick search and automatic cover art lookup.',
+        alt: 'SeROM local game library on Android with box art and console filters',
+      },
+      {
+        id: 'menu',
+        title: 'Frosted-glass pause menu',
+        caption: 'Quick save states, 2x fast-forward, clean screenshots and instant rotation.',
+        alt: 'SeROM frosted-glass pause menu with save states and quick game tools',
+      },
+      {
+        id: 'skins',
+        title: '7 shells + Minimal mode',
+        caption: 'Switch shells mid-game and tune the transparency of the Minimal overlay.',
+        alt: 'Live 7-shell picker in SeROM including the Minimal transparent shell',
+      },
+      {
+        id: 'cheats',
+        title: 'Free cheat codes',
+        caption: 'Manual entry or .cht import with zero paywall, toggleable live on Android.',
+        alt: 'SeROM free cheat codes screen with manual entry and .cht file import',
+      },
+    ],
     consolesTitle: 'Nine classic systems in one place',
     consolesIntro:
-      'Import your own cartridges or .zip and .7z archives. SéROM organizes your library, fetches box art automatically and adapts touch controls to each system.',
+      'Import your own cartridges or .zip and .7z archives. SeROM organizes your library, fetches box art automatically and adapts touch controls to each system.',
     consolesAndroidOnlyNote: 'Android app exclusive',
     consoleItems: [
       {
@@ -2041,23 +2504,27 @@ const EN: TranslationCatalog = {
     features: [
       {
         title: 'Automatic resume down to the second',
-        body: 'Your session saves automatically when you leave and resumes right where you stopped, alongside quick save states and exportable .sav files.',
+        body: 'Your session saves automatically when you leave or take a phone call, alongside quick save states and exportable .sav files.',
       },
       {
-        title: 'Six neo-retro shells and custom layouts',
-        body: 'Serum Lime, Labo 89, Coral Pop, Smoked Crystal, Indigo Arcade or Obsidian. Move and scale every control cluster, or pair a Bluetooth controller.',
+        title: 'Seven neo-retro shells, Minimal & landscape',
+        body: 'Serum Lime, Labo 89, Coral Pop, Smoked Crystal, Indigo Arcade, Obsidian and transparent Minimal. Move and scale every cluster or pair a Bluetooth gamepad.',
       },
       {
-        title: 'Zero ads, zero accounts, zero bundled ROMs',
-        body: 'SéROM runs completely offline with your own legal backups. Your cartridges, artwork and saves stay strictly on your device.',
+        title: 'Free cheat codes with zero paywall',
+        body: 'Enter your own codes manually or import .cht files and toggle them live on Android, with no subscription or locked features.',
+      },
+      {
+        title: '100% local, zero ads & GPLv3 open source',
+        body: 'No bundled ROMs and no account needed. Your games and saves stay strictly on your device and the Android source code is public on GitHub.',
       },
     ],
     compareTitle: 'Why the Android app makes the difference',
     compareIntro:
       'The online emulator lets you preview the interface or play lightweight 8-bit and 16-bit games, while browser restrictions noticeably degrade heavy 3D titles and battery efficiency.',
-    compareCaption: 'Honest comparison between the SéROM Android app and the lightweight web browser version',
+    compareCaption: 'Honest comparison between the SeROM Android app and the lightweight web browser version',
     compareColCriterion: 'Feature',
-    compareColAndroid: 'SéROM Android App',
+    compareColAndroid: 'SeROM Android App',
     compareColWeb: 'Web Browser Version',
     compareRows: [
       {
@@ -2076,6 +2543,11 @@ const EN: TranslationCatalog = {
         web: 'Stutters on demanding 3D titles and limited browser RAM',
       },
       {
+        criterion: 'Cheat codes (.cht)',
+        android: 'Free live cheats: manual entry and .cht import included',
+        web: 'Not supported in the browser engine',
+      },
+      {
         criterion: '8-bit & 16-bit consoles',
         android: 'Native execution with low-latency audio',
         web: 'Playable for quick lightweight sessions, best on desktop',
@@ -2091,16 +2563,52 @@ const EN: TranslationCatalog = {
         web: 'Capped IndexedDB quota that browsers may clear',
       },
     ],
+    faqTitle: 'Frequently asked questions',
+    faqIntro:
+      'Everything you need to know before installing SeROM.',
+    faqItems: [
+      {
+        question: 'Why are no games included with SeROM?',
+        answer:
+          'SeROM is a clean multi-console emulator. To respect copyright, no commercial ROMs or proprietary BIOS files are bundled: you import only your own cartridge backups or free homebrew games.',
+      },
+      {
+        question: 'Which file formats and archives are supported?',
+        answer:
+          'SeROM supports .gb, .gbc, .gba, .nds, .nes, .sfc, .smc, .md, .gen, .smd, .gg plus .z64, .n64 and .v64 on Android, either directly or inside .zip and .7z archives.',
+      },
+      {
+        question: 'Is SeROM really free, ad-free and offline?',
+        answer:
+          'Yes. All 9 consoles, all 7 shells, quick save states and .cht cheat codes are free with zero ads, zero accounts and full offline support.',
+      },
+      {
+        question: 'Are my .sav files compatible and exportable?',
+        answer:
+          'Yes. Alongside automatic resume and quick save states, SeROM imports and exports standard .sav, .srm and .dsv battery saves compatible with other emulators.',
+      },
+      {
+        question: 'Can I use a Bluetooth or USB controller?',
+        answer:
+          'Yes. Standard Bluetooth and USB controllers (Xbox, PlayStation, 8BitDo, Backbone, Razer Kishi...) work out of the box, and on-screen controls hide automatically.',
+      },
+      {
+        question: 'Is the project open source and does it respect my privacy?',
+        answer:
+          'Yes. The Android source code is published under the GPLv3 license on GitHub. Your games and saves stay 100% local on your device with no trackers or data collection.',
+      },
+    ],
     closingTitle: 'Ready to try a cartridge right now',
     closingBody:
-      'Download SéROM for free on Google Play to enjoy all 9 consoles at native 60 fps offline, or try the lightweight web emulator with your 8-bit and 16-bit games.',
+      'Download SeROM for free on Google Play to enjoy all 9 consoles at native 60 fps offline, or try the lightweight web emulator with your 8-bit and 16-bit games.',
     closingWebLink: 'Open lightweight web emulator',
     footerNote:
-      'SéROM is an independent ad-free application. No ROMs or BIOS files are included.',
+      'SeROM is an independent ad-free application. No ROMs or BIOS files are included.',
     footerDisclaimer:
-      'Nintendo 64, Nintendo DS, Mega Drive and Game Gear are registered trademarks of their respective owners. SéROM is an independent project not affiliated with any console manufacturer.',
+      'Nintendo 64, Nintendo DS, Mega Drive and Game Gear are registered trademarks of their respective owners. SeROM is an independent project not affiliated with any console manufacturer.',
     footerPrivacy: 'Privacy Policy',
     footerLegal: 'Legal Notice',
+    footerOpenSource: 'Source code (GPLv3)',
     footerWebApp: 'Online emulator',
   },
 };
@@ -2109,6 +2617,10 @@ const CATALOGS: Record<ResolvedLanguage, TranslationCatalog> = {
   fr: FR,
   en: EN,
 };
+
+export function getCatalog(lang: ResolvedLanguage): TranslationCatalog {
+  return CATALOGS[lang];
+}
 
 export interface I18nContextValue {
   lang: ResolvedLanguage;

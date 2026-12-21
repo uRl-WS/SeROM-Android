@@ -1,6 +1,9 @@
 # SéROM Android
 
-Application Android rétro multi-consoles hors-ligne propulsée par **Capacitor 8**, **Kotlin** et **LibretroDroid** (ARM64 C++ / OpenGL ES 3).
+Application Android rétro multi-consoles 100 % hors-ligne, gratuite et sans publicité, propulsée par **Capacitor 8**, **Kotlin** et **LibretroDroid 0.14.0** (ARM64 C++ / OpenGL ES 3, alignée 16 Ko).
+
+- **Google Play** : [Télécharger SéROM sur Google Play](https://play.google.com/store/apps/details?id=com.webspell.serom)
+- **Site officiel & version Web légère** : [serom.app](https://serom.app)
 
 > **Important :** ce dépôt et l'application SéROM ne contiennent **aucun jeu (ROM)** ni **aucun fichier BIOS**. Vous devez utiliser vos propres copies légales ou homebrews libres.
 
@@ -42,7 +45,7 @@ Pour compiler une version release signée (`./gradlew bundleRelease`), créez un
 
 ## Licence & Propriété de la marque
 
-- **Code source** : distribué sous licence **GNU General Public License v3.0 (GPL-3.0-or-later)** — voir [LICENSE](./LICENSE).
+- **Code source** : distribué sous licence **GNU General Public License v3.0 (GPL-3.0-or-later)** — voir [LICENSE](./LICENSE) et [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 - **Marque & identité visuelle** : le nom **SéROM**, le logo fiole officiel, l'icône d'application et les éléments graphiques de marque restent la propriété exclusive de **Thomas Perrot** (*Tous droits réservés*) et ne sont pas couverts par la licence GPL. Toute redistribution dérivée doit utiliser son propre nom, identifiant de paquet et logo.
 
 ## Crédits

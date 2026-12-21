@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
@@ -65,9 +65,26 @@ function regionBonus(fullFileName: string): number {
     lower.includes('(alternate') ||
     lower.includes('(beta') ||
     lower.includes('(demo') ||
-    lower.includes('(proto')
+    lower.includes('(proto') ||
+    lower.includes('(debug') ||
+    lower.includes('(sample') ||
+    lower.includes('(kiosk')
   ) {
     bonus -= 0.025;
+  }
+  if (
+    lower.includes('(gamecube') ||
+    lower.includes('(virtual console') ||
+    lower.includes('(switch online') ||
+    lower.includes('(wii') ||
+    lower.includes('(3ds') ||
+    lower.includes('(collection') ||
+    lower.includes('(collector')
+  ) {
+    bonus -= 0.018;
+  }
+  if (lower.includes('(rev ') || /\(v\d+\.\d+/i.test(lower)) {
+    bonus -= 0.005;
   }
   return bonus;
 }
@@ -119,24 +136,26 @@ async function loadBoxartIndex(consoleId: ConsoleId): Promise<string[]> {
   }
 }
 
-/** Trouve le meilleur nom de fichier .png dans l'index libretro pour un titre donné */
-function findBestMatchInIndex(
+/** Retourne les meilleurs noms de fichiers .png dans l'index libretro pour un titre donné */
+function findTopMatchesInIndex(
   queries: string[],
-  index: string[]
-): string | null {
+  index: string[],
+  maxResults = 3
+): string[] {
   const normalizedQueries = queries
     .map(normalizeForMatch)
     .filter((q) => q.length >= 2);
-  if (normalizedQueries.length === 0) return null;
+  if (normalizedQueries.length === 0) return [];
 
-  let bestName: string | null = null;
-  let bestScore = 0;
+  const scored: Array<{ name: string; score: number }> = [];
 
   for (const candidate of index) {
     const normCand = normalizeForMatch(candidate);
     if (!normCand) continue;
     const candTokens = tokenize(normCand);
     const candSet = new Set(candTokens);
+
+    let bestForCandidate = 0;
 
     for (const q of normalizedQueries) {
       let score = 0;
@@ -171,25 +190,110 @@ function findBestMatchInIndex(
       }
 
       const total = score + regionBonus(candidate);
-      if (total > bestScore) {
-        bestScore = total;
-        bestName = candidate;
+      if (total > bestForCandidate) {
+        bestForCandidate = total;
       }
+    }
+
+    // Seuil de confiance minimum pour éviter les jaquettes hors-sujet
+    if (bestForCandidate >= 0.72) {
+      scored.push({ name: candidate, score: bestForCandidate });
     }
   }
 
-  // Seuil de confiance minimum pour éviter les jaquettes hors-sujet
-  return bestScore >= 0.72 ? bestName : null;
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, maxResults).map((item) => item.name);
 }
 
-/** Télécharge une image distante et la compresse en Data URL WebP légère pour stockage local */
-async function fetchImageAsCoverDataUrl(url: string): Promise<string | null> {
-  const res = await fetch(url, { mode: 'cors' });
+function hasImageSignature(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 8) return false;
+  // PNG
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return true;
+  }
+  // JPEG
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return true;
+  }
+  // GIF
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  ) {
+    return true;
+  }
+  // WebP ("RIFF....WEBP")
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Détecte un lien symbolique Git dans les dépôts libretro-thumbnails :
+ * GitHub renvoie un texte brut (< 512 o) contenant le nom du vrai .png cible
+ * (ex. toutes les variantes "(Rev 1)", "(Rev 2)", etc.).
+ */
+async function resolveLibretroSymlinkTarget(blob: Blob): Promise<string | null> {
+  if (blob.size === 0 || blob.size > 512) return null;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (hasImageSignature(bytes)) return null;
+
+  const rawText = new TextDecoder('utf-8').decode(bytes).trim();
+  if (!rawText || rawText.includes('\n') || rawText.includes('\r')) return null;
+  if (rawText.includes('..') || /^https?:\/\//i.test(rawText)) return null;
+
+  const cleaned = rawText
+    .replace(/^\.\//, '')
+    .replace(/^Named_Boxarts\//i, '')
+    .trim();
+  if (!/\.(png|jpe?g|webp)$/i.test(cleaned) || cleaned.includes('/')) {
+    return null;
+  }
+  return cleaned;
+}
+
+/** Télécharge une image distante (en suivant les liens symboliques Git) et la compresse en WebP local */
+async function fetchImageAsCoverDataUrl(
+  consoleId: ConsoleId,
+  fileNamePng: string,
+  depth = 0
+): Promise<string | null> {
+  if (depth > 3) return null;
+  const res = await fetch(rawBoxartUrl(consoleId, fileNamePng), { mode: 'cors' });
   if (!res.ok) return null;
   const blob = await res.blob();
   if (!blob || blob.size === 0) return null;
 
-  const bitmap = await createImageBitmap(blob);
+  const symlinkTarget = await resolveLibretroSymlinkTarget(blob);
+  if (symlinkTarget && symlinkTarget !== fileNamePng) {
+    return fetchImageAsCoverDataUrl(consoleId, symlinkTarget, depth + 1);
+  }
+
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(blob);
+  } catch {
+    return null;
+  }
+
   const maxDim = 560;
   const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale));
@@ -229,9 +333,7 @@ export async function lookupRomCover(params: {
   );
   if (rawBase && rawBase.includes('(')) {
     try {
-      const direct = await fetchImageAsCoverDataUrl(
-        rawBoxartUrl(consoleId, `${rawBase}.png`)
-      );
+      const direct = await fetchImageAsCoverDataUrl(consoleId, `${rawBase}.png`);
       if (direct) return direct;
     } catch {
       // Poursuivre vers la recherche sur l'index
@@ -243,10 +345,16 @@ export async function lookupRomCover(params: {
     const index = await loadBoxartIndex(consoleId);
     if (index.length === 0) return null;
 
-    const bestMatch = findBestMatchInIndex([title, rawBase], index);
-    if (!bestMatch) return null;
-
-    return await fetchImageAsCoverDataUrl(rawBoxartUrl(consoleId, bestMatch));
+    const topMatches = findTopMatchesInIndex([title, rawBase], index, 3);
+    for (const match of topMatches) {
+      try {
+        const cover = await fetchImageAsCoverDataUrl(consoleId, match);
+        if (cover) return cover;
+      } catch {
+        // Essayer le candidat suivant
+      }
+    }
+    return null;
   } catch {
     return null;
   }

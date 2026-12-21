@@ -452,21 +452,23 @@ dialog.serom-dialog.fullscreen-sheet-dialog {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
 }
 
-/* Toast discret au-dessus du pied de page */
+/* Toast discret au-dessus du pied de page et des modales <dialog> (Top Layer via popover="manual") */
 .serom-toast {
   position: fixed;
-  left: 50%;
-  bottom: max(60px, calc(env(safe-area-inset-bottom) + 52px));
+  inset: auto auto max(60px, calc(env(safe-area-inset-bottom) + 52px)) 50%;
+  margin: 0;
   transform: translateX(-50%);
   z-index: 900;
+  max-width: calc(100vw - 28px);
   background: #11161f;
   color: #f3f7fc;
-  border: 1px solid rgba(199, 255, 43, 0.35);
+  border: 1px solid rgba(199, 255, 43, 0.42);
   border-radius: var(--radius-pill);
-  padding: 10px 18px;
+  padding: 11px 18px;
   font-size: var(--text-sm);
   font-weight: 600;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  line-height: 1.35;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
   display: inline-flex;
   align-items: center;
   gap: 8px;

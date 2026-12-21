@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
@@ -25,7 +25,9 @@ import {
   Play,
   RotateCcw,
   Save,
+  X,
 } from 'lucide-react';
+import { GOOGLE_PLAY_URL } from '../data/links';
 import {
   CONSOLES,
   computeIdealLayout,
@@ -39,7 +41,9 @@ import { useI18n } from '../i18n';
 import {
   exportBase64File,
   exportBinaryFile,
+  isMobileAndroidBrowser,
   isNativeAndroid,
+  saveBinaryFile,
   setNativeImmersiveMode,
   setNativeKeepScreenOn,
   subscribeAndroidAppState,
@@ -65,6 +69,10 @@ import {
   saveSram,
   updateRomMetadata,
 } from '../storage/db';
+import {
+  buildSingleGameSramFileName,
+  importSingleGameSave,
+} from '../storage/savesArchive';
 import type {
   AnalogStickId,
   AppSettings,
@@ -83,7 +91,6 @@ import type {
   ShellThemeId,
 } from '../types/serom';
 import { playUiTone, triggerHaptic } from '../utils/haptics';
-import { normalizeImportedSram } from '../utils/romParser';
 import {
   FaceButtonsCluster,
   ShoulderCluster,
@@ -92,6 +99,7 @@ import {
 import { AnalogStickControl } from './AnalogStickControl';
 import { DPadControl } from './DPadControl';
 import { InGameMenuDialog } from './InGameMenuDialog';
+import { GooglePlayGlyph } from './GooglePlayGlyph';
 import { ModalDialog } from './ModalDialog';
 import { SeromFlaskLoader } from './SeromFlaskLoader';
 
@@ -224,6 +232,14 @@ export function PlayerView({
   const [menuOpen, setMenuOpen] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [savingBeforeExit, setSavingBeforeExit] = useState(false);
+  const [showDsMobileWebTip, setShowDsMobileWebTip] = useState(() => {
+    if (isNativeAndroid() || !isDs || !isMobileAndroidBrowser()) return false;
+    try {
+      return sessionStorage.getItem('serom-web-ds-tip-dismissed') !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [stylusDot, setStylusDot] = useState<{ x: number; y: number } | null>(
     null
   );
@@ -1492,26 +1508,37 @@ export function PlayerView({
       onNotify(t.toasts.sramNoneInGame);
       return;
     }
-    const baseName = rom.fileName.replace(
-      /\.(gb|gbc|gba|nds|nes|sfc|smc|md|gen|smd|gg|z64|n64|v64)$/i,
-      ''
-    );
-    await exportBinaryFile(
+    const fileName = buildSingleGameSramFileName(rom.consoleId, rom.title);
+    const saved = await saveBinaryFile(
       sram,
-      `${baseName}.sav`,
-      'application/octet-stream',
-      t.toasts.sramShareTitle
+      fileName,
+      isNativeAndroid() ? 'application/x-sram-save' : 'application/octet-stream'
     );
-    onNotify(
-      isNativeAndroid() ? t.toasts.sramReadyToShare : t.toasts.sramExported
-    );
+    if (!saved.cancelled && saved.saved) {
+      onNotify(
+        isNativeAndroid() ? t.toasts.sramReadyToShare : t.toasts.sramExported
+      );
+    }
   };
 
-  const handleImportSramInGame = async (file: File) => {
-    const normalized = await normalizeImportedSram(file);
-    await saveSram(rom.id, normalized);
-    setReloadNonce((n) => n + 1);
-    onNotify(t.toasts.sramImportedRestarting);
+  const handleImportSramInGame = async (file?: File) => {
+    try {
+      const res = await importSingleGameSave(rom.id, file);
+      if (res.cancelled) return;
+      await refreshSaveStates();
+      if (res.sramImported) {
+        onRomUpdated({ ...rom, hasSram: true, sramUpdatedAt: Date.now() });
+        setReloadNonce((n) => n + 1);
+        onNotify(t.toasts.sramImportedRestarting);
+      } else {
+        onNotify(t.toasts.gameSaveImportedFull(res.sramImported, res.stateCount));
+      }
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : t.v110.savesScreen.archiveError,
+        4200
+      );
+    }
   };
 
   const handleChangeShell = (themeId: ShellThemeId) => {
@@ -2522,6 +2549,42 @@ export function PlayerView({
         }}
         onNotify={onNotify}
       />
+
+      {showDsMobileWebTip && !menuOpen && !exitConfirmOpen && (
+        <aside
+          className="web-ds-tip-banner"
+          aria-label={t.webCompanion.dsMobileTipTitle}
+        >
+          <div className="web-ds-tip-copy">
+            <strong>{t.webCompanion.dsMobileTipTitle}</strong>
+            <span>{t.webCompanion.dsMobileTipBody}</span>
+          </div>
+          <a
+            href={GOOGLE_PLAY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="web-ds-tip-cta"
+          >
+            <GooglePlayGlyph size={14} />
+            <span>{t.webCompanion.getOnPlayStore}</span>
+          </a>
+          <button
+            type="button"
+            className="web-ds-tip-close"
+            aria-label={t.webCompanion.dsMobileTipDismiss}
+            onClick={() => {
+              setShowDsMobileWebTip(false);
+              try {
+                sessionStorage.setItem('serom-web-ds-tip-dismissed', '1');
+              } catch {
+                // Ignorer si sessionStorage est indisponible
+              }
+            }}
+          >
+            <X size={14} />
+          </button>
+        </aside>
+      )}
 
       <ModalDialog
         open={exitConfirmOpen}

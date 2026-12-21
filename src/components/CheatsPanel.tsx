@@ -1,11 +1,12 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ExternalLink,
   FileUp,
   Info,
   Plus,
@@ -14,9 +15,11 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { GOOGLE_PLAY_URL } from '../data/links';
 import { useI18n } from '../i18n';
 import { isNativeAndroid } from '../platform/nativeBridge';
 import {
+  deleteAllCheats,
   deleteCheat,
   disableAllCheats,
   listCheats,
@@ -50,9 +53,11 @@ export function CheatsPanel({
   const [cheats, setCheats] = useState<CheatEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [codeDraft, setCodeDraft] = useState('');
   const chtInputRef = useRef<HTMLInputElement>(null);
+  const addFormRef = useRef<HTMLFormElement>(null);
   const onCheatsChangedRef = useRef(onCheatsChanged);
   onCheatsChangedRef.current = onCheatsChanged;
 
@@ -72,8 +77,20 @@ export function CheatsPanel({
   useEffect(() => {
     setLoading(true);
     setAddOpen(false);
+    setConfirmDeleteAll(false);
     void refresh(false);
   }, [romId, refresh]);
+
+  useEffect(() => {
+    if (!addOpen) return;
+    const timer = window.setTimeout(() => {
+      addFormRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [addOpen]);
 
   const activeCount = useMemo(
     () => cheats.filter((c) => c.enabled).length,
@@ -151,6 +168,13 @@ export function CheatsPanel({
     onNotify?.(t.v110.cheats.disabledAllToast);
   };
 
+  const handleDeleteAll = async () => {
+    await deleteAllCheats(romId);
+    setConfirmDeleteAll(false);
+    await refresh(true);
+    onNotify?.(t.v110.cheats.deletedAllToast);
+  };
+
   return (
     <div className={`cheats-panel ${variant === 'glass' ? 'is-glass' : ''}`}>
       {/* Pas de filtre accept restrictif pour qu'Android n'empêche jamais la sélection de fichiers .cht */}
@@ -189,6 +213,7 @@ export function CheatsPanel({
 
       {addOpen && (
         <form
+          ref={addFormRef}
           className="cheats-add-form"
           onSubmit={(e) => {
             e.preventDefault();
@@ -245,7 +270,20 @@ export function CheatsPanel({
       {!isAndroid && (
         <div className="cheats-info-banner">
           <Info size={15} />
-          <span>{t.v110.cheats.webNote}</span>
+          <div>
+            <span>{t.v110.cheats.webNote}</span>
+            <div>
+              <a
+                href={GOOGLE_PLAY_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="cheats-web-play-link"
+              >
+                <span>{t.webCompanion.cheatsGetAndroid}</span>
+                <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            </div>
+          </div>
         </div>
       )}
 
@@ -257,16 +295,52 @@ export function CheatsPanel({
               ? t.v110.cheats.activeCount(activeCount)
               : `${cheats.length}`}
           </span>
-          {activeCount > 0 && (
+          <div className="cheats-header-actions">
+            {activeCount > 0 && (
+              <button
+                type="button"
+                className="cheats-disable-all-btn"
+                onClick={() => void handleDisableAll()}
+              >
+                <PowerOff size={13} />
+                <span>{t.v110.cheats.disableAll}</span>
+              </button>
+            )}
             <button
               type="button"
-              className="cheats-disable-all-btn"
-              onClick={() => void handleDisableAll()}
+              className="cheats-delete-all-btn"
+              onClick={() => setConfirmDeleteAll((prev) => !prev)}
             >
-              <PowerOff size={13} />
-              <span>{t.v110.cheats.disableAll}</span>
+              <Trash2 size={13} />
+              <span>{t.v110.cheats.deleteAll}</span>
             </button>
-          )}
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteAll && cheats.length > 0 && (
+        <div className="cheats-confirm-box" role="alertdialog" aria-live="polite">
+          <div className="cheats-confirm-copy">
+            <strong>{t.v110.cheats.deleteAllConfirmTitle(cheats.length)}</strong>
+            <span>{t.v110.cheats.deleteAllConfirmBody}</span>
+          </div>
+          <div className="cheats-confirm-actions">
+            <button
+              type="button"
+              className="btn-secondary cheats-small-btn"
+              onClick={() => setConfirmDeleteAll(false)}
+            >
+              {t.common.cancel}
+            </button>
+            <button
+              type="button"
+              className="btn-danger cheats-small-btn"
+              onClick={() => void handleDeleteAll()}
+            >
+              <Trash2 size={14} />
+              <span>{t.common.delete}</span>
+            </button>
+          </div>
         </div>
       )}
 

@@ -1,12 +1,11 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { StatusBar, Style } from '@capacitor/status-bar';
 import type {
   BiosFileName,
   ColorSchemePreference,
@@ -77,6 +76,16 @@ export interface SeromStoragePlugin {
     nativePath: string | null;
   }>;
   deleteSramFile(options: { romId: string }): Promise<void>;
+  /** Supprime le .sav et tous les instantanés (.state) d'un jeu sur le stockage natif */
+  deleteGameSaves(options: { romId: string }): Promise<{
+    deletedSram: boolean;
+    deletedStates: number;
+  }>;
+  /** Supprime toutes les sauvegardes (.sav) et tous les instantanés (.state) de tous les jeux */
+  deleteAllSaves(): Promise<{
+    deletedSramCount: number;
+    deletedStateCount: number;
+  }>;
 
   /** Instantanés (Save States) sur disque natif */
   writeSaveStateBase64(options: {
@@ -110,20 +119,83 @@ export interface SeromStoragePlugin {
   deleteBiosFile(options: { fileName: BiosFileName }): Promise<void>;
   listBiosFiles(): Promise<{ files: BiosFileName[]; biosDir: string }>;
 
-  /** Partage / Export natif via Android FileProvider (Intent.ACTION_SEND) */
+  /** Partage / Export natif via Android FileProvider (Intent.ACTION_SEND — idéal captures PNG) */
   shareFileBase64(options: {
     fileName: string;
     mimeType: string;
     dataBase64: string;
     chooserTitle?: string;
   }): Promise<{ shared: boolean }>;
+
+  /** Enregistrement local natif via Android SAF (Intent.ACTION_CREATE_DOCUMENT — Mes fichiers, SD, Drive) */
+  saveFileBase64(options: {
+    fileName: string;
+    mimeType: string;
+    dataBase64: string;
+  }): Promise<{
+    saved: boolean;
+    cancelled: boolean;
+    displayName?: string;
+  }>;
+
+  /** Inventaire natif des fichiers .sav et instantanés .state sur disque */
+  listSavedRomSummaries(): Promise<{
+    sramRomIds: string[];
+    sramBytesByRom: Record<string, number>;
+    stateCounts: Record<string, number>;
+    stateBytesByRom: Record<string, number>;
+  }>;
+
+  /** Construit en streaming disque une archive .zip de sauvegardes et l'enregistre via ACTION_CREATE_DOCUMENT */
+  exportSavesArchive(options: {
+    fileName: string;
+    manifestJson: string;
+    romIds: string[];
+    includeStates: boolean;
+  }): Promise<{
+    saved: boolean;
+    cancelled: boolean;
+    sramCount: number;
+    stateCount: number;
+    sizeBytes: number;
+    displayName?: string;
+  }>;
+
+  /** Ouvre un sélecteur SAF .zip et restaure en streaming les .sav / .state sur disque natif */
+  pickAndImportSavesArchive(): Promise<{
+    cancelled: boolean;
+    manifestJson: string | null;
+    restoredSramRomIds: string[];
+    restoredStates: Array<{
+      romId: string;
+      stateId: string;
+      nativePath: string;
+    }>;
+  }>;
+
+  /** Ouvre un sélecteur SAF universel (tous fichiers) pour importer un .sav/.srm/.dsv ou un .zip sur un jeu précis */
+  pickAndImportGameSave(options: { romId: string }): Promise<{
+    cancelled: boolean;
+    sramImported: boolean;
+    manifestJson: string | null;
+    restoredStates: Array<{
+      romId: string;
+      stateId: string;
+      nativePath: string;
+    }>;
+    displayName?: string;
+  }>;
 }
 
 export interface SeromSystemPlugin {
   /** Active ou désactive le plein écran immersif Android (barres système cachées, swipe transitoire) */
   setImmersiveMode(options: { enabled: boolean }): Promise<{ immersive: boolean }>;
+  /** Règle la teinte des icônes des barres système (AndroidX WindowInsetsControllerCompat, zéro API dépréciée) */
+  setSystemBarsStyle(options: { light: boolean }): Promise<void>;
   /** Empêche la mise en veille de l'écran pendant une partie (manettes Bluetooth) */
   setKeepScreenOn(options: { enabled: boolean }): Promise<void>;
+  /** Demande discrètement le flux natif Google Play In-App Review (sans jamais bloquer ni lever d'erreur) */
+  requestInAppReview(): Promise<{ requested: boolean }>;
   /** Récupère le statut actuel du mode immersif */
   getSystemInfo(): Promise<{
     sdkInt: number;
@@ -211,6 +283,15 @@ export const SeromSystem = registerPlugin<SeromSystemPlugin>('SeromSystem');
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+/**
+ * Détecte un navigateur mobile Android (Chrome, Firefox, Samsung Internet, etc.)
+ * hors application native Capacitor, afin de proposer des conseils ciblés vers Google Play.
+ */
+export function isMobileAndroidBrowser(): boolean {
+  if (isNativeAndroid() || typeof navigator === 'undefined') return false;
+  return /Android/i.test(navigator.userAgent);
 }
 
 export async function setNativeImmersiveMode(enabled: boolean): Promise<boolean> {
@@ -348,8 +429,38 @@ export async function blobToBase64(blob: Blob): Promise<string> {
 }
 
 /**
- * Exporte un fichier binaire (.sav, .png) :
- * - Sur Android natif : ouvre la feuille de partage système (Drive, Quick Share, Fichiers, etc.).
+ * Enregistre un fichier de sauvegarde (.sav, .zip) localement :
+ * - Sur Android natif : ouvre Intent.ACTION_CREATE_DOCUMENT (Mes fichiers, Téléchargements, SD ou Drive).
+ * - Sur navigateur Web : téléchargement direct classique.
+ */
+export async function saveBinaryFile(
+  blob: Blob,
+  fileName: string,
+  mimeType: string
+): Promise<{ saved: boolean; cancelled: boolean; displayName?: string }> {
+  if (isNativeAndroid()) {
+    const dataBase64 = await blobToBase64(blob);
+    return SeromStorage.saveFileBase64({
+      fileName,
+      mimeType,
+      dataBase64,
+    });
+  }
+
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { saved: true, cancelled: false, displayName: fileName };
+}
+
+/**
+ * Exporte un fichier binaire à partager (ex. captures d'écran PNG) :
+ * - Sur Android natif : ouvre la feuille de partage système (Intent.ACTION_SEND).
  * - Sur navigateur Web : téléchargement direct classique.
  */
 export async function exportBinaryFile(
@@ -404,8 +515,9 @@ export async function exportBase64File(
 }
 
 /**
- * Synchronise la couleur des icônes de la barre de statut Android avec le thème actif
- * (icônes noires sur thème Clair, icônes blanches sur thème Sombre).
+ * Synchronise la couleur des icônes des barres système Android avec le thème actif
+ * (icônes foncées sur thème Clair, icônes claires sur thème Sombre) via AndroidX
+ * WindowInsetsControllerCompat (sans API dépréciée Android 15+).
  */
 export async function setNativeStatusBarTheme(
   scheme: ColorSchemePreference
@@ -417,8 +529,21 @@ export async function setNativeStatusBarTheme(
       typeof window !== 'undefined' &&
       !window.matchMedia('(prefers-color-scheme: dark)').matches);
   try {
-    await StatusBar.setStyle({ style: isLight ? Style.Light : Style.Dark });
+    await SeromSystem.setSystemBarsStyle({ light: isLight });
   } catch {
     // Ignorer si indisponible
+  }
+}
+
+/**
+ * Demande discrètement le flux Google Play In-App Review sur Android natif.
+ */
+export async function requestNativeInAppReview(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await SeromSystem.requestInAppReview();
+    return Boolean(res.requested);
+  } catch {
+    return false;
   }
 }

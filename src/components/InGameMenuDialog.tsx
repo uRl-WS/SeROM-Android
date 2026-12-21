@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import { CONSOLES, SHELL_THEMES } from '../data/shells';
 import { useI18n } from '../i18n';
+import { isNativeAndroid } from '../platform/nativeBridge';
 import type {
   CheatEntry,
   ConsoleId,
@@ -100,7 +101,7 @@ interface InGameMenuDialogProps {
   onApplyIdealFit: () => void;
   onEnterEditMode: () => void;
   onExportSram: () => Promise<void>;
-  onImportSram: (file: File) => Promise<void>;
+  onImportSram: (file?: File) => Promise<void>;
   onRestart: () => void;
   onExitGame: () => Promise<void>;
   onNotify: (message: string) => void;
@@ -1016,18 +1017,18 @@ export function InGameMenuDialog({
                 <h2 className="glass-section-title">
                   {t.inGameMenu.cartridgeSaveTitle}
                 </h2>
+                {/* Pas de filtre accept restrictif pour éviter qu'Android ne grise les .sav/.srm/.dsv */}
                 <input
                   ref={sramInputRef}
                   type="file"
-                  accept=".sav,.srm,.dsv"
                   className="sr-only"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
+                    e.target.value = '';
                     if (file) {
                       void onImportSram(file);
                       onClose();
                     }
-                    e.target.value = '';
                   }}
                 />
                 <div className="dialog-actions-grid">
@@ -1042,7 +1043,14 @@ export function InGameMenuDialog({
                   <button
                     type="button"
                     className="glass-pill-btn glass-sram-single-line"
-                    onClick={() => sramInputRef.current?.click()}
+                    onClick={() => {
+                      if (isNativeAndroid()) {
+                        onClose();
+                        void onImportSram();
+                      } else {
+                        sramInputRef.current?.click();
+                      }
+                    }}
                   >
                     <Upload size={15} />
                     <span>{t.inGameMenu.importSram}</span>

@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
@@ -543,6 +543,156 @@ export async function saveSram(romId: string, blob: Blob): Promise<number> {
   return now;
 }
 
+export async function deleteSram(romId: string): Promise<RomMetadata | null> {
+  if (isNativeAndroid()) {
+    await SeromStorage.deleteSramFile({ romId }).catch(() => undefined);
+  }
+  await runTx(STORE_SRAM, 'readwrite', (s) => s.delete(romId)).catch(
+    () => undefined
+  );
+  return updateRomMetadata(romId, { hasSram: false, sramUpdatedAt: null });
+}
+
+/**
+ * Supprime définitivement la sauvegarde cartouche (.sav) ET tous les instantanés
+ * (.state) d'un jeu précis, tout en conservant la cartouche dans la bibliothèque.
+ */
+export async function deleteAllGameSaves(
+  romId: string
+): Promise<RomMetadata | null> {
+  const states = await listSaveStates(romId);
+
+  if (isNativeAndroid()) {
+    await SeromStorage.deleteGameSaves({ romId }).catch(() => undefined);
+  }
+
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_SRAM, STORE_STATES], 'readwrite');
+    tx.objectStore(STORE_SRAM).delete(romId);
+    const statesStore = tx.objectStore(STORE_STATES);
+    for (const st of states) {
+      statesStore.delete(st.id);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () =>
+      reject(tx.error ?? new Error('Erreur suppression sauvegardes du jeu'));
+  });
+
+  return updateRomMetadata(romId, { hasSram: false, sramUpdatedAt: null });
+}
+
+/**
+ * Supprime toutes les sauvegardes (.sav) et tous les instantanés (.state) de tous
+ * les jeux (y compris les sauvegardes orphelines), sans toucher aux cartouches (ROMs).
+ */
+export async function deleteAllSavesAcrossLibrary(): Promise<{
+  deletedSramCount: number;
+  deletedStateCount: number;
+}> {
+  let deletedSramCount = 0;
+  let deletedStateCount = 0;
+
+  if (isNativeAndroid()) {
+    const res = await SeromStorage.deleteAllSaves();
+    deletedSramCount = res.deletedSramCount;
+    deletedStateCount = res.deletedStateCount;
+  } else {
+    const [webSrams, webStates] = await Promise.all([
+      listAllWebSramEntries(),
+      listAllSaveStates(),
+    ]);
+    deletedSramCount = webSrams.length;
+    deletedStateCount = webStates.length;
+  }
+
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_SRAM, STORE_STATES], 'readwrite');
+    tx.objectStore(STORE_SRAM).clear();
+    tx.objectStore(STORE_STATES).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () =>
+      reject(tx.error ?? new Error('Erreur suppression globale des sauvegardes'));
+  });
+
+  const allRoms = await runTx<RomRecord[]>(STORE_ROMS, 'readonly', (s) =>
+    s.getAll()
+  );
+  const updatedMetas: RomMetadata[] = [];
+  let changed = false;
+
+  for (const rec of allRoms) {
+    if (rec.hasSram || rec.sramUpdatedAt !== null) {
+      const nextRec: RomRecord = {
+        ...rec,
+        hasSram: false,
+        sramUpdatedAt: null,
+      };
+      await runTx(STORE_ROMS, 'readwrite', (s) => s.put(nextRec));
+      updatedMetas.push(stripRomData(nextRec));
+      changed = true;
+    } else {
+      updatedMetas.push(stripRomData(rec));
+    }
+  }
+
+  if (changed) {
+    await writeLibraryIndex(updatedMetas);
+  }
+
+  return { deletedSramCount, deletedStateCount };
+}
+
+/**
+ * Réconcilie l'indicateur `hasSram` de chaque cartouche avec les fichiers .sav
+ * réellement présents sur disque (Android) ou dans IndexedDB (Web), afin que
+ * l'icône de sauvegarde reflète toujours l'état réel.
+ */
+export async function syncRomsSramFlags(): Promise<RomMetadata[]> {
+  let realSramIds: Set<string> | null = null;
+  if (isNativeAndroid()) {
+    const summary = await SeromStorage.listSavedRomSummaries().catch(() => null);
+    if (summary) {
+      realSramIds = new Set(summary.sramRomIds);
+    }
+  } else {
+    const webSrams = await listAllWebSramEntries();
+    realSramIds = new Set(webSrams.map((r) => r.romId));
+  }
+
+  const current = await listRoms();
+  if (!realSramIds) return current;
+
+  let changed = false;
+  const nextIndex: RomMetadata[] = [];
+  for (const meta of current) {
+    const actuallyHasSram = realSramIds.has(meta.id);
+    if (Boolean(meta.hasSram) !== actuallyHasSram) {
+      const existing = await getRomRecord(meta.id);
+      if (existing) {
+        const nextRec: RomRecord = {
+          ...existing,
+          hasSram: actuallyHasSram,
+          sramUpdatedAt: actuallyHasSram
+            ? (existing.sramUpdatedAt ?? Date.now())
+            : null,
+        };
+        await runTx(STORE_ROMS, 'readwrite', (s) => s.put(nextRec));
+        nextIndex.push(stripRomData(nextRec));
+        changed = true;
+        continue;
+      }
+    }
+    nextIndex.push(meta);
+  }
+
+  if (changed) {
+    await writeLibraryIndex(nextIndex);
+  }
+  return sortRoms(nextIndex);
+}
+
 // --- Fichiers système locaux optionnels (DS : bios7.bin, bios9.bin, firmware.bin) ---
 
 interface BiosRecord {
@@ -785,6 +935,108 @@ export async function listSaveStateCountsByRom(): Promise<
   return counts;
 }
 
+export async function listAllSaveStates(): Promise<SaveStateEntry[]> {
+  return runTx<SaveStateEntry[]>(STORE_STATES, 'readonly', (s) => s.getAll());
+}
+
+export async function listAllWebSramEntries(): Promise<
+  Array<{ romId: string; data: ArrayBuffer; updatedAt: number }>
+> {
+  const all = await runTx<SramRecord[]>(STORE_SRAM, 'readonly', (s) =>
+    s.getAll()
+  );
+  return all.filter((r) => r.data && r.data.byteLength > 0);
+}
+
+/**
+ * Restaure une SRAM dans IndexedDB (Web) sans exiger que la ROM soit déjà
+ * importée dans la bibliothèque ; si elle est déjà présente, met aussi à jour
+ * ses métadonnées `hasSram` / `sramUpdatedAt`.
+ */
+export async function restoreWebSramBytes(
+  romId: string,
+  bytes: Uint8Array,
+  updatedAt = Date.now()
+): Promise<boolean> {
+  if (bytes.byteLength === 0) return false;
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  await runTx(STORE_SRAM, 'readwrite', (s) =>
+    s.put({
+      romId,
+      data: copy.buffer,
+      updatedAt,
+    } satisfies SramRecord)
+  );
+  requestPersistentStorage();
+  const updated = await updateRomMetadata(romId, {
+    hasSram: true,
+    sramUpdatedAt: updatedAt,
+  });
+  return Boolean(updated);
+}
+
+/**
+ * Met à jour `hasSram` / `sramUpdatedAt` sur les cartouches déjà présentes
+ * dans la bibliothèque après une restauration d'archive .zip.
+ */
+export async function markRomsWithRestoredSram(
+  romIds: string[],
+  updatedAt = Date.now()
+): Promise<number> {
+  if (romIds.length === 0) return 0;
+  const uniqueIds = Array.from(new Set(romIds));
+  const current = await listRoms();
+  const idSet = new Set(uniqueIds);
+  let matched = 0;
+
+  const nextIndex: RomMetadata[] = [];
+  for (const meta of current) {
+    if (idSet.has(meta.id)) {
+      const existing = await getRomRecord(meta.id);
+      if (existing) {
+        const nextRec: RomRecord = {
+          ...existing,
+          hasSram: true,
+          sramUpdatedAt: updatedAt,
+        };
+        await runTx(STORE_ROMS, 'readwrite', (s) => s.put(nextRec));
+        nextIndex.push(stripRomData(nextRec));
+        matched += 1;
+        continue;
+      }
+    }
+    nextIndex.push(meta);
+  }
+
+  if (matched > 0) {
+    await writeLibraryIndex(nextIndex);
+  }
+  return matched;
+}
+
+/**
+ * Insère ou met à jour un lot d'instantanés (métadonnées + miniature, ou blob Web)
+ * en une seule transaction IndexedDB lors d'une restauration d'archive .zip.
+ */
+export async function putSaveStatesBatch(
+  entries: SaveStateEntry[]
+): Promise<void> {
+  if (entries.length === 0) return;
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_STATES, 'readwrite');
+    const store = tx.objectStore(STORE_STATES);
+    for (const entry of entries) {
+      store.put(entry);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () =>
+      reject(tx.error ?? new Error('Erreur restauration des instantanés'));
+  });
+  requestPersistentStorage();
+}
+
 // --- Dispositions personnalisées des boutons ---
 
 interface LayoutRecord {
@@ -897,6 +1149,22 @@ export async function saveCheatsBulk(entries: CheatEntry[]): Promise<void> {
 
 export async function deleteCheat(id: string): Promise<void> {
   await runTx(STORE_CHEATS, 'readwrite', (s) => s.delete(id));
+}
+
+export async function deleteAllCheats(romId: string): Promise<void> {
+  const current = await listCheats(romId);
+  if (current.length === 0) return;
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_CHEATS, 'readwrite');
+    const store = tx.objectStore(STORE_CHEATS);
+    for (const entry of current) {
+      store.delete(entry.id);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () =>
+      reject(tx.error ?? new Error('Erreur suppression des codes de triche'));
+  });
 }
 
 export async function disableAllCheats(romId: string): Promise<CheatEntry[]> {

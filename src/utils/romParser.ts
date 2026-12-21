@@ -9,6 +9,17 @@ export interface ParsedRomFile {
   accentHue: number;
 }
 
+/** Erreur dédiée lorsqu'une cartouche exclusive Android (ex. N64) est importée sur le Web. */
+export class AndroidOnlyConsoleError extends Error {
+  readonly consoleId: ConsoleId;
+
+  constructor(consoleId: ConsoleId, message: string) {
+    super(message);
+    this.name = 'AndroidOnlyConsoleError';
+    this.consoleId = consoleId;
+  }
+}
+
 const SUPPORTED_EXTENSIONS: Record<string, ConsoleId> = {
   '.gb': 'gb',
   '.gbc': 'gbc',
@@ -738,7 +749,8 @@ export async function parseImportedRomFile(file: File): Promise<ParsedRomFile> {
       );
     }
     if (extracted.consoleId === 'n64' && !isNativeAndroid()) {
-      throw new Error(
+      throw new AndroidOnlyConsoleError(
+        'n64',
         "Les cartouches Nintendo 64 nécessitent le moteur natif 60 ips de l'application Android SéROM."
       );
     }
@@ -766,7 +778,8 @@ export async function parseImportedRomFile(file: File): Promise<ParsedRomFile> {
       );
     }
     if (extracted.consoleId === 'n64' && !isNativeAndroid()) {
-      throw new Error(
+      throw new AndroidOnlyConsoleError(
+        'n64',
         "Les cartouches Nintendo 64 nécessitent le moteur natif 60 ips de l'application Android SéROM."
       );
     }
@@ -788,7 +801,8 @@ export async function parseImportedRomFile(file: File): Promise<ParsedRomFile> {
     );
   }
   if (consoleId === 'n64' && !isNativeAndroid()) {
-    throw new Error(
+    throw new AndroidOnlyConsoleError(
+      'n64',
       "Les cartouches Nintendo 64 (.z64 / .n64 / .v64) nécessitent le moteur natif 60 ips de l'application Android SéROM."
     );
   }

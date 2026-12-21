@@ -1,6 +1,6 @@
 /**
  * @author Thomas Perrot <thomas.perrot35@gmail.com>
- * @copyright Copyright (c) 2026 Thomas Perrot. All rights reserved.
+ * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  */
 
@@ -25,19 +25,23 @@ import {
   Save,
   Search,
   Settings,
-  Smartphone,
   Star,
   Upload,
   X,
 } from 'lucide-react';
+import { GOOGLE_PLAY_URL } from '../data/links';
 import { CONSOLES, CONSOLE_LIST } from '../data/shells';
 import { useConnectedGamepads } from '../hooks/useConnectedGamepads';
 import { useI18n } from '../i18n';
-import { isNativeAndroid } from '../platform/nativeBridge';
+import {
+  isMobileAndroidBrowser,
+  isNativeAndroid,
+} from '../platform/nativeBridge';
 import type { ConsoleId, RomMetadata } from '../types/serom';
 import { triggerHaptic } from '../utils/haptics';
 import { BrandLogo } from './BrandLogo';
 import { CartridgeArt } from './CartridgeArt';
+import { GooglePlayGlyph } from './GooglePlayGlyph';
 import { SeromFlaskLoader } from './SeromFlaskLoader';
 
 interface LibraryViewProps {
@@ -497,25 +501,45 @@ export function LibraryView({
       </header>
 
       <main className="library-main">
-        {onBackToOverview && (
-          <aside
-            className="web-companion-bar"
-            aria-label={t.webCompanion.noticeTitle}
-          >
-            <div className="web-companion-copy">
-              <strong>{t.webCompanion.noticeTitle}</strong>
-              <span>{t.webCompanion.noticeBody}</span>
-            </div>
-            <button
-              type="button"
-              className="web-companion-cta"
-              onClick={onBackToOverview}
+        {onBackToOverview && (() => {
+          const isAndroidWeb = isMobileAndroidBrowser();
+          return (
+            <aside
+              className={`web-companion-bar ${isAndroidWeb ? 'is-android-browser' : ''}`}
+              aria-label={
+                isAndroidWeb
+                  ? t.webCompanion.androidNoticeTitle
+                  : t.webCompanion.noticeTitle
+              }
             >
-              <Smartphone size={15} />
-              <span>{t.webCompanion.discoverAndroid}</span>
-            </button>
-          </aside>
-        )}
+              <div className="web-companion-copy">
+                <strong>
+                  {isAndroidWeb
+                    ? t.webCompanion.androidNoticeTitle
+                    : t.webCompanion.noticeTitle}
+                </strong>
+                <span>
+                  {isAndroidWeb
+                    ? t.webCompanion.androidNoticeBody
+                    : t.webCompanion.noticeBody}
+                </span>
+              </div>
+              <a
+                href={GOOGLE_PLAY_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`web-companion-cta ${isAndroidWeb ? 'is-primary' : ''}`}
+              >
+                <GooglePlayGlyph size={15} />
+                <span>
+                  {isAndroidWeb
+                    ? t.webCompanion.getAndroidApp
+                    : t.webCompanion.getOnPlayStore}
+                </span>
+              </a>
+            </aside>
+          );
+        })()}
 
         {!isReady ? (
           <div className="library-loading-placeholder" aria-busy="true">
@@ -533,78 +557,47 @@ export function LibraryView({
               <img
                 src="/icons/serom-icon-512.png"
                 alt={t.library.emptyIconAlt}
-                width={104}
-                height={104}
+                width={68}
+                height={68}
               />
             </div>
 
-            <h1 id="station-heading" className="injection-title">
-              {t.library.emptyTitle}
-            </h1>
+            <div className="injection-head-copy">
+              <h1 id="station-heading" className="injection-title">
+                {t.library.emptyTitle}
+              </h1>
 
-            <p className="injection-copy">
-              {t.library.emptyCopyBefore}
-              <strong>.zip</strong> / <strong>.7z</strong>
-              {t.library.emptyCopyAfter}
-            </p>
+              <p className="injection-copy">
+                {t.library.emptyCopyBefore}
+                <strong>.zip</strong> / <strong>.7z</strong>
+                {t.library.emptyCopyAfter}
+              </p>
+            </div>
 
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={Boolean(importingLabel)}
-              onClick={triggerFilePicker}
-            >
-              {importingLabel ? (
-                <>
-                  <SeromFlaskLoader size={22} compact />
-                  {importingLabel}
-                </>
-              ) : (
-                <>
-                  <Upload size={18} />
-                  {t.library.chooseFiles}
-                </>
-              )}
-            </button>
-
-            <div className="empty-onboarding-card">
-              <div className="empty-onboarding-head">
-                {t.v110.emptyStepsTitle}
-              </div>
-              <ol className="empty-onboarding-steps">
-                <li>
-                  <span className="empty-step-num" aria-hidden="true">
-                    1
-                  </span>
-                  <div className="empty-step-body">
-                    <strong>{t.v110.emptyStep1Title}</strong>
-                    <span>{t.v110.emptyStep1Desc}</span>
-                  </div>
-                </li>
-                <li>
-                  <span className="empty-step-num" aria-hidden="true">
-                    2
-                  </span>
-                  <div className="empty-step-body">
-                    <strong>{t.v110.emptyStep2Title}</strong>
-                    <span>{t.v110.emptyStep2Desc}</span>
-                  </div>
-                </li>
-                <li>
-                  <span className="empty-step-num" aria-hidden="true">
-                    3
-                  </span>
-                  <div className="empty-step-body">
-                    <strong>{t.v110.emptyStep3Title}</strong>
-                    <span>{t.v110.emptyStep3Desc}</span>
-                  </div>
-                </li>
-              </ol>
+            <div className="injection-actions-row">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={Boolean(importingLabel)}
+                onClick={triggerFilePicker}
+              >
+                {importingLabel ? (
+                  <>
+                    <SeromFlaskLoader size={22} compact />
+                    {importingLabel}
+                  </>
+                ) : (
+                  <>
+                    <Upload size={18} />
+                    {t.library.chooseFiles}
+                  </>
+                )}
+              </button>
 
               {onOpenFaq && (
                 <button
                   type="button"
-                  className="btn-secondary empty-faq-btn"
+                  className="btn-secondary injection-faq-btn"
                   onClick={onOpenFaq}
                 >
                   <HelpCircle size={16} />
@@ -612,6 +605,26 @@ export function LibraryView({
                 </button>
               )}
             </div>
+
+            <ol className="empty-onboarding-strip" aria-label={t.v110.emptyStepsTitle}>
+              <li>
+                <span className="empty-step-num" aria-hidden="true">1</span>
+                <strong>{t.v110.emptyStep1Title}</strong>
+                <span>
+                  {isAndroid ? t.v110.emptyStep1Desc : t.v110.emptyStep1DescWeb}
+                </span>
+              </li>
+              <li>
+                <span className="empty-step-num" aria-hidden="true">2</span>
+                <strong>{t.v110.emptyStep2Title}</strong>
+                <span>{t.v110.emptyStep2Desc}</span>
+              </li>
+              <li>
+                <span className="empty-step-num" aria-hidden="true">3</span>
+                <strong>{t.v110.emptyStep3Title}</strong>
+                <span>{t.v110.emptyStep3Desc}</span>
+              </li>
+            </ol>
 
             <div className="injection-consoles-row">
               {platformConsoles.map((spec) => (
