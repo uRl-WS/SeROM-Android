@@ -459,6 +459,9 @@ export function GameOptionsDialog({
 
         {confirmDelete && (
           <div className="delete-confirm-box">
+            {rom.storageSource === 'saf' && (
+              <p className="dialog-row-desc">{t.romFolder.deleteLinkedNote}</p>
+            )}
             <label className="delete-keep-saves-row">
               <span className="delete-keep-saves-text">
                 <span className="dialog-row-title">

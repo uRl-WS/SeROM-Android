@@ -8,29 +8,38 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   Archive,
   ArrowLeft,
+  Bluetooth,
   Check,
   ChevronDown,
   ChevronRight,
   Cpu,
   Download,
   ExternalLink,
+  FolderOpen,
   Gamepad2,
   HardDrive,
   HelpCircle,
   LifeBuoy,
   Mail,
   Palette,
+  RefreshCw,
   Scale,
   Share2,
   Sliders,
   Star,
   Trash2,
+  Unlink,
   Upload,
 } from 'lucide-react';
 import { CONSOLES, CONSOLE_LIST, SHELL_THEMES } from '../data/shells';
+import { SEROM_SKINS_URL_EN, SEROM_SKINS_URL_FR } from '../data/links';
 import { useConnectedGamepads } from '../hooks/useConnectedGamepads';
 import { useI18n } from '../i18n';
-import { isNativeAndroid } from '../platform/nativeBridge';
+import {
+  isNativeAndroid,
+  openNativeBluetoothSettings,
+  type LinkedRomFolderInfo,
+} from '../platform/nativeBridge';
 import { deleteAllSavesAcrossLibrary } from '../storage/db';
 import {
   exportSavesBackupArchive,
@@ -44,11 +53,15 @@ import type {
   BiosFileName,
   BiosStatus,
   ColorSchemePreference,
+  GamepadConfig,
+  InstalledCommunitySkin,
   RomMetadata,
   ScreenFilter,
   ShellThemeId,
 } from '../types/serom';
+import { GamepadConfigPanel } from './GamepadConfigPanel';
 import { ModalDialog } from './ModalDialog';
+import { WebCatalogSkinPicker } from './WebCatalogSkinPicker';
 
 const WEBSPELL_PRIVACY_URL = 'https://webspell.fr/politique-confidentialite';
 const ANDROID_SOURCE_URL = 'https://github.com/uRl-WS/SeROM-Android';
@@ -69,20 +82,24 @@ export type SettingsPageId =
   | 'licenses';
 
 const TESTER_BUTTONS: { index: number; label: string }[] = [
-  { index: 0, label: 'A' },
-  { index: 1, label: 'B' },
-  { index: 2, label: 'X' },
-  { index: 3, label: 'Y' },
+  { index: 0, label: 'B0' },
+  { index: 1, label: 'B1' },
+  { index: 2, label: 'B2' },
+  { index: 3, label: 'B3' },
   { index: 4, label: 'L1' },
   { index: 5, label: 'R1' },
   { index: 6, label: 'L2' },
   { index: 7, label: 'R2' },
   { index: 8, label: 'SEL' },
   { index: 9, label: 'START' },
+  { index: 10, label: 'L3' },
+  { index: 11, label: 'R3' },
   { index: 12, label: '↑' },
   { index: 13, label: '↓' },
   { index: 14, label: '←' },
   { index: 15, label: '→' },
+  { index: 16, label: 'HOME' },
+  { index: 17, label: 'CAP' },
 ];
 
 interface SettingsDialogProps {
@@ -90,9 +107,21 @@ interface SettingsDialogProps {
   page: SettingsPageId;
   onNavigate: (page: SettingsPageId) => void;
   settings: AppSettings;
+  gamepadConfig: GamepadConfig;
+  onUpdateGamepadConfig: (next: GamepadConfig) => void;
   roms: RomMetadata[];
   biosStatus: BiosStatus;
   missingCoversCount: number;
+  linkedFolder?: LinkedRomFolderInfo;
+  scanningFolder?: boolean;
+  onPickLinkedRomFolder?: () => Promise<void>;
+  onRefreshLinkedFolder?: () => Promise<void>;
+  onUnlinkRomFolder?: () => Promise<void>;
+  installedSkin?: InstalledCommunitySkin | null;
+  importingSkin?: boolean;
+  onImportCommunitySkin?: () => Promise<void>;
+  onInstallWebCatalogSkin?: (downloadUrl: string, fileName: string) => Promise<void>;
+  onDeleteCommunitySkin?: () => Promise<void>;
   onChange: (patch: Partial<AppSettings>) => void;
   onFetchMissingCovers: () => Promise<void>;
   onSavesRestored: () => Promise<void>;
@@ -107,9 +136,21 @@ export function SettingsDialog({
   page,
   onNavigate,
   settings,
+  gamepadConfig,
+  onUpdateGamepadConfig,
   roms,
   biosStatus,
   missingCoversCount,
+  linkedFolder,
+  scanningFolder = false,
+  onPickLinkedRomFolder,
+  onRefreshLinkedFolder,
+  onUnlinkRomFolder,
+  installedSkin = null,
+  importingSkin = false,
+  onImportCommunitySkin,
+  onInstallWebCatalogSkin,
+  onDeleteCommunitySkin,
   onChange,
   onFetchMissingCovers,
   onSavesRestored,
@@ -118,13 +159,17 @@ export function SettingsDialog({
   onNotify,
   onClose,
 }: SettingsDialogProps) {
-  const { t, formatFileSize } = useI18n();
+  const { t, lang, formatFileSize } = useI18n();
   const bodyRef = useRef<HTMLDivElement>(null);
   const archiveInputRef = useRef<HTMLInputElement>(null);
   const inputRefs = useRef<Record<BiosFileName, HTMLInputElement | null>>({
     'bios7.bin': null,
     'bios9.bin': null,
     'firmware.bin': null,
+    'scph5502.bin': null,
+    'scph5501.bin': null,
+    'scph5500.bin': null,
+    'scph1001.bin': null,
   });
 
   const [backupCandidates, setBackupCandidates] = useState<BackupGameCandidate[]>(
@@ -137,6 +182,7 @@ export function SettingsDialog({
     'export' | 'import' | 'delete' | null
   >(null);
   const [confirmDeleteAllSaves, setConfirmDeleteAllSaves] = useState(false);
+  const [confirmUnlinkFolder, setConfirmUnlinkFolder] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<{
     kind: 'success' | 'error';
     message: string;
@@ -162,6 +208,7 @@ export function SettingsDialog({
   const screenFilters: { value: ScreenFilter; label: string }[] = [
     { value: 'sharp', label: t.settings.filterSharp },
     { value: 'lcd', label: t.settings.filterLcd },
+    { value: 'crt', label: t.settings.filterCrt },
     { value: 'soft', label: t.settings.filterSoft },
   ];
 
@@ -183,6 +230,30 @@ export function SettingsDialog({
     },
   ];
 
+  const ps1BiosFiles: { fileName: BiosFileName; label: string; hint: string }[] =
+    [
+      {
+        fileName: 'scph5502.bin',
+        label: t.settings.biosPs1Eu,
+        hint: 'scph5502.bin (512 KB)',
+      },
+      {
+        fileName: 'scph5501.bin',
+        label: t.settings.biosPs1Us,
+        hint: 'scph5501.bin (512 KB)',
+      },
+      {
+        fileName: 'scph5500.bin',
+        label: t.settings.biosPs1Jp,
+        hint: 'scph5500.bin (512 KB)',
+      },
+      {
+        fileName: 'scph1001.bin',
+        label: t.settings.biosPs1Classic,
+        hint: 'scph1001.bin (512 KB)',
+      },
+    ];
+
   const licenses = isAndroid ? t.licenses.android : t.licenses.web;
   const platformConsolesCount = isAndroid
     ? CONSOLE_LIST.length
@@ -194,7 +265,9 @@ export function SettingsDialog({
       ? t.settings.filterSharp
       : settings.screenFilter === 'lcd'
         ? t.settings.filterLcd
-        : t.settings.filterSoft;
+        : settings.screenFilter === 'crt'
+          ? t.settings.filterCrt
+          : t.settings.filterSoft;
 
   const pageTitleMap: Record<SettingsPageId, string> = {
     root: t.settings.title,
@@ -218,6 +291,7 @@ export function SettingsDialog({
     if (!open || page !== 'saves') {
       setBackupPickerOpen(false);
       setConfirmDeleteAllSaves(false);
+      setConfirmUnlinkFolder(false);
       setBackupFeedback(null);
       return;
     }
@@ -239,6 +313,14 @@ export function SettingsDialog({
   const totalBackupStates = useMemo(
     () => backupCandidates.reduce((sum, item) => sum + item.stateCount, 0),
     [backupCandidates]
+  );
+
+  const safOnlyGamesCount = useMemo(
+    () =>
+      roms.filter(
+        (item) => item.storageSource === 'saf' && !item.internalNativePath
+      ).length,
+    [roms]
   );
 
   const selectedBackupBytes = useMemo(() => {
@@ -463,7 +545,9 @@ export function SettingsDialog({
                     {t.v110.settingsNav.shellsTouch}
                   </span>
                   <span className="settings-nav-value">
-                    {t.shells[settings.defaultShell]}
+                    {installedSkin && settings.useImportedSkin !== false
+                      ? t.skins.customSwatchTitle
+                      : t.shells[settings.defaultShell]}
                   </span>
                   <ChevronRight size={16} className="settings-nav-chevron" />
                 </button>
@@ -525,7 +609,7 @@ export function SettingsDialog({
                   <span className="settings-nav-value tabular-nums">
                     {platformConsolesCount}
                     {installedBiosCount > 0
-                      ? ` · BIOS ${installedBiosCount}/3`
+                      ? ` · BIOS ${installedBiosCount}`
                       : ''}
                   </span>
                   <ChevronRight size={16} className="settings-nav-chevron" />
@@ -543,11 +627,13 @@ export function SettingsDialog({
                     {t.v110.settingsNav.savesCovers}
                   </span>
                   <span className="settings-nav-value tabular-nums">
-                    {missingCoversCount > 0
-                      ? `${missingCoversCount}`
-                      : settings.autoFetchCovers
-                        ? 'Auto'
-                        : '—'}
+                    {linkedFolder?.linked && linkedFolder.folderLabel
+                      ? linkedFolder.folderLabel
+                      : missingCoversCount > 0
+                        ? `${missingCoversCount}`
+                        : settings.autoFetchCovers
+                          ? 'Auto'
+                          : '—'}
                   </span>
                   <ChevronRight size={16} className="settings-nav-chevron" />
                 </button>
@@ -602,7 +688,7 @@ export function SettingsDialog({
                   <span className="settings-nav-title">
                     {t.v110.settingsNav.licensesPrivacy}
                   </span>
-                  <span className="settings-nav-value">v1.1.1</span>
+                  <span className="settings-nav-value">v2.0.0</span>
                   <ChevronRight size={16} className="settings-nav-chevron" />
                 </button>
               </div>
@@ -626,41 +712,200 @@ export function SettingsDialog({
                 role="group"
                 aria-label={t.settings.defaultShellTitle}
               >
-                {SHELL_THEMES.map((theme) => (
+                {SHELL_THEMES.map((theme) => {
+                  const isCustomSelected = Boolean(
+                    installedSkin && settings.useImportedSkin !== false
+                  );
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      className="shell-swatch-btn"
+                      aria-pressed={
+                        !isCustomSelected && settings.defaultShell === theme.id
+                      }
+                      onClick={() =>
+                        onChange({
+                          defaultShell: theme.id as ShellThemeId,
+                          useImportedSkin: false,
+                        })
+                      }
+                    >
+                      <span
+                        className={`shell-swatch-pill ${
+                          theme.id === 'minimal' ? 'is-minimal-swatch' : ''
+                        }`}
+                        style={
+                          {
+                            background: theme.swatchPrimary,
+                            '--swatch-accent': theme.swatchAccent,
+                          } as CSSProperties
+                        }
+                      />
+                      <span className="shell-swatch-label-col">
+                        <span className="shell-swatch-name">
+                          {t.shells[theme.id]}
+                        </span>
+                        {theme.id === 'minimal' && (
+                          <span className="shell-new-pill">
+                            {t.v110.minimal.badgeNew}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {onImportCommunitySkin && (
                   <button
-                    key={theme.id}
                     type="button"
                     className="shell-swatch-btn"
-                    aria-pressed={settings.defaultShell === theme.id}
-                    onClick={() =>
-                      onChange({ defaultShell: theme.id as ShellThemeId })
-                    }
-                  >
-                    <span
-                      className={`shell-swatch-pill ${
-                        theme.id === 'minimal' ? 'is-minimal-swatch' : ''
-                      }`}
-                      style={
-                        {
-                          background: theme.swatchPrimary,
-                          '--swatch-accent': theme.swatchAccent,
-                        } as CSSProperties
+                    aria-pressed={Boolean(
+                      installedSkin && settings.useImportedSkin !== false
+                    )}
+                    disabled={importingSkin}
+                    onClick={() => {
+                      if (installedSkin) {
+                        onChange({ useImportedSkin: true });
+                      } else {
+                        void onImportCommunitySkin();
                       }
-                    />
+                    }}
+                  >
+                    <span className="shell-swatch-pill is-custom-skin-swatch">
+                      <Palette size={15} />
+                    </span>
                     <span className="shell-swatch-label-col">
                       <span className="shell-swatch-name">
-                        {t.shells[theme.id]}
+                        {t.skins.customSwatchTitle}
                       </span>
-                      {theme.id === 'minimal' && (
-                        <span className="shell-new-pill">
-                          {t.v110.minimal.badgeNew}
-                        </span>
-                      )}
+                      <span className="shell-new-pill">
+                        {installedSkin
+                          ? CONSOLES[installedSkin.consoleId]?.shortName ??
+                            installedSkin.consoleId.toUpperCase()
+                          : t.skins.customSwatchImportBadge}
+                      </span>
                     </span>
                   </button>
-                ))}
+                )}
               </div>
             </section>
+
+            {onImportCommunitySkin && (
+              <section className="settings-detail-card rom-folder-card community-skin-card">
+                <div className="rom-folder-head">
+                  <div className="rom-folder-title-row">
+                    <Palette size={17} className="saves-backup-icon" />
+                    <h2 className="dialog-section-title">
+                      {t.skins.sectionTitle}
+                    </h2>
+                  </div>
+
+                  {installedSkin ? (
+                    <>
+                      <div className="community-skin-summary">
+                        <div className="community-skin-info">
+                          <strong className="community-skin-name">
+                            {installedSkin.name}
+                          </strong>
+                          <div className="community-skin-badges">
+                            <span className="community-skin-badge is-console">
+                              {CONSOLES[installedSkin.consoleId]?.shortName ??
+                                installedSkin.consoleId.toUpperCase()}
+                            </span>
+                            {installedSkin.hasPortrait && (
+                              <span className="community-skin-badge">
+                                {t.skins.portraitBadge}
+                              </span>
+                            )}
+                            {installedSkin.hasLandscape && (
+                              <span className="community-skin-badge">
+                                {t.skins.landscapeBadge}
+                              </span>
+                            )}
+                            <span className="community-skin-size tabular-nums">
+                              {formatFileSize(installedSkin.sizeBytes)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rom-folder-actions">
+                        <button
+                          type="button"
+                          className="btn-primary rom-folder-btn"
+                          disabled={importingSkin}
+                          onClick={() => void onImportCommunitySkin()}
+                        >
+                          <RefreshCw
+                            size={15}
+                            className={importingSkin ? 'is-spinning' : ''}
+                          />
+                          <span>
+                            {importingSkin
+                              ? t.skins.importingBtn
+                              : t.skins.replaceBtn}
+                          </span>
+                        </button>
+                        {onDeleteCommunitySkin && (
+                          <button
+                            type="button"
+                            className="btn-secondary rom-folder-btn"
+                            disabled={importingSkin}
+                            onClick={() => void onDeleteCommunitySkin()}
+                          >
+                            <Trash2 size={15} />
+                            <span>{t.skins.deleteBtn}</span>
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className="dialog-row-desc">{t.skins.emptyDesc}</p>
+                      <div className="rom-folder-actions">
+                        <button
+                          type="button"
+                          className="btn-primary rom-folder-btn"
+                          disabled={importingSkin}
+                          onClick={() => void onImportCommunitySkin()}
+                        >
+                          <Upload size={15} />
+                          <span>
+                            {importingSkin
+                              ? t.skins.importingBtn
+                              : t.skins.importBtn}
+                          </span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+
+                  {!__SEROM_ANDROID__ && !isAndroid && onInstallWebCatalogSkin && (
+                    <WebCatalogSkinPicker
+                      installedSkin={installedSkin}
+                      busy={importingSkin}
+                      variant="settings"
+                      onSelectRemoteSkin={onInstallWebCatalogSkin}
+                    />
+                  )}
+
+                  <a
+                    href={lang === 'en' ? SEROM_SKINS_URL_EN : SEROM_SKINS_URL_FR}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="community-skin-web-link"
+                  >
+                    <span>{t.skins.webStudioLinkLabel}</span>
+                    <ExternalLink size={13} aria-hidden="true" />
+                  </a>
+
+                  <p className="community-skin-note">
+                    {isAndroid ? t.skins.storageNote : t.skins.webStorageNote}
+                  </p>
+                </div>
+              </section>
+            )}
 
             <section className="settings-detail-card">
               <div className="dialog-row">
@@ -764,12 +1009,28 @@ export function SettingsDialog({
                     {gamepads.map((g) => g.shortName).join(' · ')}
                   </span>
                 ) : (
-                  <span className="dialog-row-desc">
-                    {t.v110.gamepadScreen.waitingDesc}
-                  </span>
+                  <>
+                    <span className="dialog-row-desc">
+                      {t.v110.gamepadScreen.waitingDesc}
+                    </span>
+                    {isAndroid && (
+                      <button
+                        type="button"
+                        className="btn-secondary gamepad-bt-btn"
+                        onClick={() => void openNativeBluetoothSettings()}
+                      >
+                        <Bluetooth size={15} />
+                        <span>{t.controlsAdvanced.openBluetoothBtn}</span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </section>
+
+            <p className="gamepad-hold-help">
+              {t.controlsAdvanced.fallbackMenuHint}
+            </p>
 
             <section className="settings-detail-card">
               <div className="dialog-row">
@@ -797,6 +1058,13 @@ export function SettingsDialog({
                 </button>
               </div>
             </section>
+
+            <GamepadConfigPanel
+              config={gamepadConfig}
+              onChange={onUpdateGamepadConfig}
+              variant="settings"
+              onNotify={onNotify}
+            />
 
             <section className="settings-detail-card">
               <div className="gamepad-tester-head">
@@ -1142,12 +1410,217 @@ export function SettingsDialog({
                 );
               })}
             </section>
+
+            {isAndroid && (
+              <section className="settings-detail-card">
+                <h2 className="dialog-section-title">
+                  {t.settings.ps1SystemFilesTitle}
+                </h2>
+                <p className="dialog-row-desc" style={{ marginBottom: '10px' }}>
+                  {t.settings.ps1SystemFilesNote}
+                </p>
+                {ps1BiosFiles.map((item) => {
+                  const isPresent = biosStatus[item.fileName];
+                  return (
+                    <div key={item.fileName} className="dialog-row">
+                      <div className="dialog-row-label">
+                        <span className="dialog-row-title">{item.label}</span>
+                        <span className="dialog-row-desc">{item.hint}</span>
+                      </div>
+
+                      <input
+                        ref={(el) => {
+                          inputRefs.current[item.fileName] = el;
+                        }}
+                        type="file"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            void onImportBios(item.fileName, file);
+                          }
+                          e.target.value = '';
+                        }}
+                      />
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="mini-action-btn"
+                          onClick={() =>
+                            inputRefs.current[item.fileName]?.click()
+                          }
+                        >
+                          {isPresent ? (
+                            <>
+                              <Check size={14} style={{ marginRight: '5px' }} />
+                              {t.settings.installed}
+                            </>
+                          ) : (
+                            <>
+                              <Upload
+                                size={14}
+                                style={{ marginRight: '5px' }}
+                              />
+                              {t.settings.importBtn}
+                            </>
+                          )}
+                        </button>
+                        {isPresent && (
+                          <button
+                            type="button"
+                            className="mini-action-btn"
+                            aria-label={t.settings.removeBiosAria(
+                              item.fileName
+                            )}
+                            onClick={() => void onDeleteBios(item.fileName)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
           </>
         )}
 
         {/* ===== SOUS-PAGE 5 : SAUVEGARDES & JAQUETTES ===== */}
         {page === 'saves' && (
           <>
+            {isAndroid && onPickLinkedRomFolder && (
+              <section className="settings-detail-card rom-folder-card">
+                <div className="rom-folder-head">
+                  <div className="rom-folder-title-row">
+                    <FolderOpen size={17} className="saves-backup-icon" />
+                    <h2 className="dialog-section-title">
+                      {t.romFolder.title}
+                    </h2>
+                  </div>
+                  {linkedFolder?.linked && linkedFolder.folderLabel ? (
+                    <>
+                      <div className="rom-folder-badge-row">
+                        <span className="rom-folder-badge">
+                          {linkedFolder.folderLabel}
+                        </span>
+                        <span className="dialog-row-desc">
+                          {linkedFolder.writable
+                            ? t.romFolder.statusAutoSort
+                            : t.romFolder.statusReadOnly}
+                        </span>
+                      </div>
+                      <div className="rom-folder-actions">
+                        {onRefreshLinkedFolder && (
+                          <button
+                            type="button"
+                            className="btn-primary rom-folder-btn"
+                            disabled={scanningFolder}
+                            onClick={() => {
+                              setConfirmUnlinkFolder(false);
+                              void onRefreshLinkedFolder();
+                            }}
+                          >
+                            <RefreshCw
+                              size={15}
+                              className={scanningFolder ? 'is-spinning' : ''}
+                            />
+                            <span>{t.romFolder.refreshBtn}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-secondary rom-folder-btn"
+                          disabled={scanningFolder}
+                          onClick={() => {
+                            setConfirmUnlinkFolder(false);
+                            void onPickLinkedRomFolder();
+                          }}
+                        >
+                          <FolderOpen size={15} />
+                          <span>{t.romFolder.changeBtn}</span>
+                        </button>
+                        {onUnlinkRomFolder && (
+                          <button
+                            type="button"
+                            className="btn-secondary rom-folder-btn"
+                            disabled={scanningFolder}
+                            onClick={() =>
+                              setConfirmUnlinkFolder((prev) => !prev)
+                            }
+                          >
+                            <Unlink size={15} />
+                            <span>{t.romFolder.unlinkBtn}</span>
+                          </button>
+                        )}
+                      </div>
+                      {confirmUnlinkFolder && onUnlinkRomFolder && (
+                        <div
+                          className="cheats-confirm-box"
+                          role="alertdialog"
+                          aria-live="polite"
+                        >
+                          <div className="cheats-confirm-copy">
+                            <strong>{t.romFolder.unlinkConfirmTitle}</strong>
+                            <span>
+                              {t.romFolder.unlinkConfirmBody(safOnlyGamesCount)}
+                            </span>
+                          </div>
+                          <div className="cheats-confirm-actions">
+                            <button
+                              type="button"
+                              className="btn-secondary cheats-small-btn"
+                              disabled={scanningFolder}
+                              onClick={() => setConfirmUnlinkFolder(false)}
+                            >
+                              {t.common.cancel}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-danger cheats-small-btn"
+                              disabled={scanningFolder}
+                              onClick={() => {
+                                setConfirmUnlinkFolder(false);
+                                void onUnlinkRomFolder();
+                              }}
+                            >
+                              <Unlink size={14} />
+                              <span>{t.romFolder.unlinkConfirmBtn}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p className="dialog-row-desc">
+                        {t.romFolder.descUnlinked}
+                      </p>
+                      <p className="rom-folder-tip">
+                        {t.romFolder.androidDownloadsTip}
+                      </p>
+                      <button
+                        type="button"
+                        className="btn-primary rom-folder-link-cta"
+                        disabled={scanningFolder}
+                        onClick={() => void onPickLinkedRomFolder()}
+                      >
+                        <FolderOpen size={16} />
+                        <span>{t.romFolder.linkBtn}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </section>
+            )}
+
             <section className="settings-detail-card saves-backup-card">
               <div className="saves-backup-header">
                 <div className="saves-backup-title-row">

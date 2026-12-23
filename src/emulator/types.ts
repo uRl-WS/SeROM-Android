@@ -8,11 +8,13 @@ import type {
   AnalogStickId,
   BiosFileName,
   ConsoleId,
-  DsScreenMode,
   MegaDrivePadMode,
   N64RenderMode,
+  NativeDsLayoutMode,
   OrientationMode,
+  Ps1PadMode,
   RetroButton,
+  RomCompanionFile,
   ScreenFilter,
 } from '../types/serom';
 
@@ -33,14 +35,17 @@ export interface LaunchEmulatorOptions {
   fileName: string;
   /** Présent sur Web (et en repli Android PR 1 avant LibretroDroid en PR 2) */
   romData?: ArrayBuffer;
-  /** Chemin natif sur disque Android (utilisé par LibretroDroid en PR 2 sans charge RAM) */
+  /** Chemin natif sur disque Android ou URI SAF content:// (lecture directe LibretroDroid) */
   romPath?: string;
+  /** Fichiers compagnons SAF (.bin d'un .cue, disques d'un .m3u) */
+  companionFiles?: RomCompanionFile[];
   sramBlob: Blob | null;
   biosFiles?: { fileName: BiosFileName; fileContent: Blob }[];
   megaDrivePadMode?: MegaDrivePadMode;
   n64RenderMode?: N64RenderMode;
+  ps1PadMode?: Ps1PadMode;
   screenFilter?: ScreenFilter;
-  dsScreenMode?: DsScreenMode;
+  dsScreenMode?: NativeDsLayoutMode;
   orientation?: OrientationMode;
   initialViewportRect?: ScreenViewportRect;
   volume: number;
@@ -63,8 +68,8 @@ export interface EmulatorEngine {
   launch(options: LaunchEmulatorOptions): Promise<void>;
   resize(width: number, height: number): void;
 
-  pressDown(button: RetroButton): void;
-  pressUp(button: RetroButton): void;
+  pressDown(button: RetroButton, port?: number): void;
+  pressUp(button: RetroButton, port?: number): void;
   releaseAllButtons(): void;
 
   setFastForward(enabled: boolean): boolean;
@@ -95,9 +100,14 @@ export interface EmulatorEngine {
   /** Hooks optionnels utilisés par le moteur natif Android (LibretroDroid) */
   setScreenFilter?(filter: ScreenFilter): void;
   setViewportRect?(rect: ScreenViewportRect): void;
-  setDsScreenLayout?(mode: DsScreenMode, orientation: OrientationMode): void;
+  setSubScreenRects?(rects: number[]): void;
+  setDsScreenLayout?(mode: NativeDsLayoutMode, orientation: OrientationMode): void;
+  setPs1PadMode?(mode: Ps1PadMode): Promise<void>;
+  getDiskInfo?(): Promise<{ total: number; current: number }>;
+  changeDisk?(index: number): Promise<{ total: number; current: number }>;
+  getLaunchWarning?(): 'libcrypt_missing_sbi' | null;
   sendTouchPointer?(u: number, v: number, pressed: boolean): void;
-  sendAnalog?(stick: AnalogStickId, x: number, y: number): void;
+  sendAnalog?(stick: AnalogStickId, x: number, y: number, port?: number): void;
   applyCheats?(cheats: { code: string; enabled: boolean }[]): Promise<void>;
 
   destroy(): Promise<void>;

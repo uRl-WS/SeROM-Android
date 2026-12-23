@@ -15,6 +15,8 @@ import { useI18n } from '../i18n';
 
 interface AnalogStickControlProps {
   disabled?: boolean;
+  ariaLabel?: string;
+  className?: string;
   onAnalogChange: (x: number, y: number) => void;
   onEngagePulse?: () => void;
 }
@@ -27,6 +29,8 @@ const DEADZONE = 0.08;
  */
 export function AnalogStickControl({
   disabled = false,
+  ariaLabel,
+  className = '',
   onAnalogChange,
   onEngagePulse,
 }: AnalogStickControlProps) {
@@ -127,9 +131,9 @@ export function AnalogStickControl({
   return (
     <div
       ref={baseRef}
-      className={`n64-stick-well ${engaged ? 'is-engaged' : ''}`}
+      className={`n64-stick-well ${className} ${engaged ? 'is-engaged' : ''}`}
       role="group"
-      aria-label={t.player.analogStickAria}
+      aria-label={ariaLabel ?? t.player.analogStickAria}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

@@ -3,14 +3,40 @@
  * @copyright Copyright (c) 2026 Thomas Perrot.
  * @license GPL-3.0-or-later
  *
- * Télécharge les 7 cœurs Libretro ARM64 (arm64-v8a) haute performance et
+ * Télécharge les 8 cœurs Libretro ARM64 (arm64-v8a) haute performance et
  * 100 % compatibles distribution commerciale Google Play Store, puis vérifie
  * l'alignement ELF 16 KB (exigence Android 15+/16) de chaque binaire .so.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import zlib from 'node:zlib';
+
+/** Extrait un fichier ciblé d'une archive ZIP sans dépendance shell (insensible aux accents dans les chemins) */
+function extractSingleFileFromZip(zipBuffer, expectedFileName) {
+  let offset = 0;
+  while (offset + 30 <= zipBuffer.length) {
+    const sig = zipBuffer.readUInt32LE(offset);
+    if (sig !== 0x04034b50) break;
+    const method = zipBuffer.readUInt16LE(offset + 8);
+    const compSize = zipBuffer.readUInt32LE(offset + 18);
+    const nameLen = zipBuffer.readUInt16LE(offset + 26);
+    const extraLen = zipBuffer.readUInt16LE(offset + 28);
+    const name = zipBuffer
+      .subarray(offset + 30, offset + 30 + nameLen)
+      .toString('utf8');
+    const dataStart = offset + 30 + nameLen + extraLen;
+    const dataEnd = dataStart + compSize;
+    if (path.basename(name) === expectedFileName) {
+      const slice = zipBuffer.subarray(dataStart, dataEnd);
+      if (method === 0) return Buffer.from(slice);
+      if (method === 8) return zlib.inflateRawSync(slice);
+      throw new Error(`Méthode ZIP non prise en charge (${method}).`);
+    }
+    offset = dataEnd;
+  }
+  return null;
+}
 
 const BUILDBOT_BASE =
   'https://buildbot.libretro.com/nightly/android/latest/arm64-v8a';
@@ -26,6 +52,11 @@ const CORES = [
     id: 'mupen64plus_next_gles3',
     license: 'GPLv2+',
     consoles: 'Nintendo 64 (GLES3 / ARM64)',
+  },
+  {
+    id: 'pcsx_rearmed',
+    license: 'GPLv2+',
+    consoles: 'PlayStation 1 (ARM64)',
   },
 ];
 
@@ -64,63 +95,43 @@ function checkElf16Kb(buffer) {
 
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  const tmpDir = path.join(OUT_DIR, '.tmp-fetch');
-  fs.mkdirSync(tmpDir, { recursive: true });
+  const requested = process.argv.slice(2).filter((a) => !a.startsWith('-'));
+  const targets =
+    requested.length > 0
+      ? CORES.filter((c) => requested.includes(c.id))
+      : CORES;
+  if (targets.length === 0) {
+    throw new Error(`Aucun cœur correspondant à : ${requested.join(', ')}`);
+  }
+  for (const core of targets) {
+    const zipUrl = `${BUILDBOT_BASE}/${core.id}_libretro_android.so.zip`;
+    const outPath = path.join(OUT_DIR, `lib${core.id}_libretro_android.so`);
 
-  try {
-    for (const core of CORES) {
-      const zipUrl = `${BUILDBOT_BASE}/${core.id}_libretro_android.so.zip`;
-      const zipPath = path.join(tmpDir, `${core.id}.zip`);
-      const outPath = path.join(OUT_DIR, `lib${core.id}_libretro_android.so`);
-
-      process.stdout.write(`Téléchargement ${core.id} (${core.consoles})... `);
-      const res = await fetch(zipUrl);
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} pour ${zipUrl}`);
-      }
-      const arr = Buffer.from(await res.arrayBuffer());
-      fs.writeFileSync(zipPath, arr);
-
-      // Extraction ZIP portable (PowerShell sur Windows, unzip/python ailleurs)
-      if (process.platform === 'win32') {
-        execFileSync(
-          'powershell',
-          [
-            '-NoProfile',
-            '-Command',
-            `Expand-Archive -Path '${zipPath}' -DestinationPath '${tmpDir}' -Force`,
-          ],
-          { stdio: 'ignore' }
-        );
-      } else {
-        execFileSync('unzip', ['-o', zipPath, '-d', tmpDir], {
-          stdio: 'ignore',
-        });
-      }
-
-      const extractedName = `${core.id}_libretro_android.so`;
-      const extractedPath = path.join(tmpDir, extractedName);
-      if (!fs.existsSync(extractedPath)) {
-        throw new Error(`Fichier ${extractedName} introuvable après extraction.`);
-      }
-
-      const soBuffer = fs.readFileSync(extractedPath);
-      const elf = checkElf16Kb(soBuffer);
-      if (!elf.ok) {
-        throw new Error(
-          `Échec conformité Android 15+ : ${core.id} n'est pas aligné 16 KB (${elf.aligns.join(', ')}).`
-        );
-      }
-
-      fs.copyFileSync(extractedPath, outPath);
-      fs.unlinkSync(extractedPath);
-      fs.unlinkSync(zipPath);
-
-      const mb = (soBuffer.length / (1024 * 1024)).toFixed(2);
-      console.log(`OK (${mb} Mo · ${core.license} · 16 KB vérifié)`);
+    process.stdout.write(`Téléchargement ${core.id} (${core.consoles})... `);
+    const res = await fetch(zipUrl);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} pour ${zipUrl}`);
     }
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    const arr = Buffer.from(await res.arrayBuffer());
+    const extractedName = `${core.id}_libretro_android.so`;
+    const soBuffer = extractSingleFileFromZip(arr, extractedName);
+    if (!soBuffer) {
+      throw new Error(
+        `Fichier ${extractedName} introuvable dans l'archive ZIP.`
+      );
+    }
+
+    const elf = checkElf16Kb(soBuffer);
+    if (!elf.ok) {
+      throw new Error(
+        `Échec conformité Android 15+ : ${core.id} n'est pas aligné 16 KB (${elf.aligns.join(', ')}).`
+      );
+    }
+
+    fs.writeFileSync(outPath, soBuffer);
+
+    const mb = (soBuffer.length / (1024 * 1024)).toFixed(2);
+    console.log(`OK (${mb} Mo · ${core.license} · 16 KB vérifié)`);
   }
 }
 

@@ -14,8 +14,8 @@ android {
         applicationId "com.webspell.serom"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5
-        versionName "1.1.1"
+        versionCode 6
+        versionName "2.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters 'arm64-v8a'
@@ -48,6 +48,12 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // Permet d'installer « SéROM Dev » en parallèle de l'application Google Play
+            // sans écraser les jeux ni les sauvegardes de production.
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-dev"
+        }
         release {
             if (keystorePropertiesFile.exists()) {
                 signingConfig signingConfigs.release
@@ -72,9 +78,11 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.documentfile:documentfile:1.0.1"
     implementation "org.apache.commons:commons-compress:1.27.1"
     implementation "org.tukaani:xz:1.10"
-    implementation "com.github.Swordfish90:LibretroDroid:0.14.0"
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.8.7"
+    implementation files('libs/libretrodroid-0.14.0-serom.aar')
     implementation "com.google.android.play:review-ktx:2.0.2"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2"
     implementation project(':capacitor-android')

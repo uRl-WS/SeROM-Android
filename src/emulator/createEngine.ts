@@ -15,7 +15,7 @@ import { WebEmulatorEngine } from './webEngine';
  * - APK / AAB Android : Plugin Kotlin natif + LibretroDroid C++ ARM64 (NativeEmulatorEngine)
  */
 export function createEmulatorEngine(): EmulatorEngine {
-  if (isNativeAndroid()) {
+  if (__SEROM_ANDROID__ || isNativeAndroid()) {
     return new NativeEmulatorEngine();
   }
   return new WebEmulatorEngine();

@@ -31,11 +31,16 @@ import {
 } from '../data/links';
 import { SHELL_THEMES } from '../data/shells';
 import { useI18n } from '../i18n';
+import { useLandingI18n } from '../i18n/landing';
 import type {
   AppLanguage,
   ColorSchemePreference,
   ShellThemeId,
 } from '../types/serom';
+import {
+  buildWebRoutePath,
+  type WebGuideSlug,
+} from '../utils/webRoutes';
 import { BrandLogo } from './BrandLogo';
 import { GooglePlayGlyph } from './GooglePlayGlyph';
 
@@ -47,9 +52,11 @@ export {
 };
 
 type PreviewConsoleMode = 'n64' | 'ds';
-type LandscapePreviewId = 'n64' | 'gba' | 'ds';
+type LandscapePreviewId = 'psp' | 'ps1' | 'n64' | 'gba' | 'ds';
 
 const LANDSCAPE_SCREEN_SRC: Record<LandscapePreviewId, string> = {
+  psp: '/media/screens/landscape-psp.webp',
+  ps1: '/media/screens/landscape-ps1.webp',
   n64: '/media/screens/landscape-n64.webp',
   gba: '/media/screens/landscape-gba-minimal.webp',
   ds: '/media/screens/landscape-ds.webp',
@@ -61,6 +68,8 @@ interface WebLandingPageProps {
   onChangeColorScheme: (scheme: ColorSchemePreference) => void;
   onChangeLanguage: (language: AppLanguage) => void;
   onOpenWebEmulator: () => void;
+  onOpenSkinsHub?: () => void;
+  onOpenGuide?: (slug: WebGuideSlug) => void;
 }
 
 function PreviewArrowGlyph({ dir }: { dir: 'up' | 'right' | 'down' | 'left' }) {
@@ -96,12 +105,15 @@ export function WebLandingPage({
   onChangeColorScheme,
   onChangeLanguage,
   onOpenWebEmulator,
+  onOpenSkinsHub,
+  onOpenGuide,
 }: WebLandingPageProps) {
   const { t, lang } = useI18n();
+  const landing = useLandingI18n();
   const [previewShell, setPreviewShell] = useState<ShellThemeId>('obsidienne');
   const [previewMode, setPreviewMode] = useState<PreviewConsoleMode>('n64');
   const [landscapePreview, setLandscapePreview] =
-    useState<LandscapePreviewId>('n64');
+    useState<LandscapePreviewId>('psp');
   const [scrolled, setScrolled] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({
@@ -202,8 +214,8 @@ export function WebLandingPage({
   const horizonShiftY = (stickOffset.y / 24) * 8;
 
   const tableLabelVars = {
-    '--col-label-android': `"${t.landing.compareColAndroid}"`,
-    '--col-label-web': `"${t.landing.compareColWeb}"`,
+    '--col-label-android': `"${landing.compareColAndroid}"`,
+    '--col-label-web': `"${landing.compareColWeb}"`,
   } as CSSProperties;
 
   return (
@@ -216,19 +228,35 @@ export function WebLandingPage({
             <BrandLogo />
           </a>
 
-          <nav className="landing-nav" aria-label={t.landing.navAria}>
+          <nav className="landing-nav" aria-label={landing.navAria}>
             <ul className="landing-nav-links">
               <li>
-                <a href="#apercu">{t.landing.navScreens}</a>
+                <a href="#apercu">{landing.navScreens}</a>
               </li>
               <li>
-                <a href="#consoles">{t.landing.navConsoles}</a>
+                <a href="#consoles">{landing.navConsoles}</a>
               </li>
               <li>
-                <a href="#comparatif">{t.landing.navCompare}</a>
+                <a
+                  href={lang === 'en' ? '/en/skins' : '/skins'}
+                  onClick={(e) => {
+                    if (onOpenSkinsHub) {
+                      e.preventDefault();
+                      onOpenSkinsHub();
+                    }
+                  }}
+                >
+                  {landing.navSkins}
+                </a>
               </li>
               <li>
-                <a href="#faq">{t.landing.navFaq}</a>
+                <a href="#comparatif">{landing.navCompare}</a>
+              </li>
+              <li>
+                <a href="#guides">{landing.navGuides}</a>
+              </li>
+              <li>
+                <a href="#faq">{landing.navFaq}</a>
               </li>
             </ul>
 
@@ -263,7 +291,7 @@ export function WebLandingPage({
                 onClick={onOpenWebEmulator}
               >
                 <Play size={14} fill="currentColor" />
-                <span>{t.landing.navOpenWeb}</span>
+                <span>{landing.navOpenWeb}</span>
               </button>
 
               <button
@@ -271,7 +299,7 @@ export function WebLandingPage({
                 className="landing-mobile-menu-btn"
                 aria-expanded={mobileNavOpen}
                 aria-controls="landing-mobile-drawer"
-                aria-label={t.landing.menuButtonLabel}
+                aria-label={landing.menuButtonLabel}
                 onClick={() => setMobileNavOpen((prev) => !prev)}
               >
                 {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
@@ -283,16 +311,31 @@ export function WebLandingPage({
         {mobileNavOpen && (
           <div id="landing-mobile-drawer" className="landing-mobile-drawer">
             <a href="#apercu" onClick={() => setMobileNavOpen(false)}>
-              {t.landing.navScreens}
+              {landing.navScreens}
             </a>
             <a href="#consoles" onClick={() => setMobileNavOpen(false)}>
-              {t.landing.navConsoles}
+              {landing.navConsoles}
+            </a>
+            <a
+              href={lang === 'en' ? '/en/skins' : '/skins'}
+              onClick={(e) => {
+                setMobileNavOpen(false);
+                if (onOpenSkinsHub) {
+                  e.preventDefault();
+                  onOpenSkinsHub();
+                }
+              }}
+            >
+              {landing.navSkins}
             </a>
             <a href="#comparatif" onClick={() => setMobileNavOpen(false)}>
-              {t.landing.navCompare}
+              {landing.navCompare}
+            </a>
+            <a href="#guides" onClick={() => setMobileNavOpen(false)}>
+              {landing.navGuides}
             </a>
             <a href="#faq" onClick={() => setMobileNavOpen(false)}>
-              {t.landing.navFaq}
+              {landing.navFaq}
             </a>
             <a
               href={ANDROID_SOURCE_URL}
@@ -300,7 +343,7 @@ export function WebLandingPage({
               rel="noopener noreferrer"
               onClick={() => setMobileNavOpen(false)}
             >
-              {t.landing.footerOpenSource}
+              {landing.footerOpenSource}
             </a>
             <a
               href={WEBSPELL_PRIVACY_URL}
@@ -308,7 +351,7 @@ export function WebLandingPage({
               rel="noopener noreferrer"
               onClick={() => setMobileNavOpen(false)}
             >
-              {t.landing.navPrivacy}
+              {landing.navPrivacy}
             </a>
             <button
               type="button"
@@ -319,7 +362,7 @@ export function WebLandingPage({
               }}
             >
               <Play size={15} fill="currentColor" />
-              <span>{t.landing.navOpenWeb}</span>
+              <span>{landing.navOpenWeb}</span>
             </button>
           </div>
         )}
@@ -329,8 +372,8 @@ export function WebLandingPage({
         {/* Hero monumental centré + scène console interactive SéROM */}
         <section className="landing-hero">
           <div className="landing-hero-copy">
-            <h1 className="landing-hero-title">{t.landing.heroTitle}</h1>
-            <p className="landing-hero-subtitle">{t.landing.heroSubtitle}</p>
+            <h1 className="landing-hero-title">{landing.heroTitle}</h1>
+            <p className="landing-hero-subtitle">{landing.heroSubtitle}</p>
 
             <div className="landing-hero-actions">
               {GOOGLE_PLAY_URL ? (
@@ -341,12 +384,12 @@ export function WebLandingPage({
                   className="landing-cta-primary"
                 >
                   <GooglePlayGlyph size={18} />
-                  <span>{t.landing.ctaAndroidReady}</span>
+                  <span>{landing.ctaAndroidReady}</span>
                 </a>
               ) : (
                 <a href="#comparatif" className="landing-cta-primary">
                   <Smartphone size={18} />
-                  <span>{t.landing.ctaAndroidComing}</span>
+                  <span>{landing.ctaAndroidComing}</span>
                 </a>
               )}
 
@@ -355,15 +398,15 @@ export function WebLandingPage({
                 className="landing-cta-secondary"
                 onClick={onOpenWebEmulator}
               >
-                <span>{t.landing.ctaTryWeb}</span>
+                <span>{landing.ctaTryWeb}</span>
                 <ArrowRight size={16} />
               </button>
             </div>
 
             <p className="landing-trust-line">
-              <span>{t.landing.trustBadgeOffline}</span>
+              <span>{landing.trustBadgeOffline}</span>
               <span className="landing-trust-sep" aria-hidden="true">·</span>
-              <span>{t.landing.trustBadgeNoAds}</span>
+              <span>{landing.trustBadgeNoAds}</span>
               <span className="landing-trust-sep" aria-hidden="true">·</span>
               <a
                 href={ANDROID_SOURCE_URL}
@@ -372,7 +415,7 @@ export function WebLandingPage({
                 className="landing-trust-link"
               >
                 <Code2 size={13} aria-hidden="true" />
-                <span>{t.landing.footerOpenSource}</span>
+                <span>{landing.footerOpenSource}</span>
                 <ExternalLink size={11} aria-hidden="true" />
               </a>
             </p>
@@ -384,7 +427,7 @@ export function WebLandingPage({
               <div
                 className="landing-mode-segmented"
                 role="tablist"
-                aria-label={t.landing.navConsoles}
+                aria-label={landing.navConsoles}
               >
                 <button
                   type="button"
@@ -393,7 +436,7 @@ export function WebLandingPage({
                   className="landing-mode-tab"
                   onClick={() => setPreviewMode('n64')}
                 >
-                  {t.landing.stageModeN64}
+                  {landing.stageModeN64}
                 </button>
                 <button
                   type="button"
@@ -402,14 +445,14 @@ export function WebLandingPage({
                   className="landing-mode-tab"
                   onClick={() => setPreviewMode('ds')}
                 >
-                  {t.landing.stageModeDs}
+                  {landing.stageModeDs}
                 </button>
               </div>
 
               <div
                 className="landing-shell-picker"
                 role="radiogroup"
-                aria-label={t.landing.stageShellAria}
+                aria-label={landing.stageShellAria}
               >
                 {SHELL_THEMES.map((theme) => {
                   const selected = theme.id === previewShell;
@@ -684,7 +727,7 @@ export function WebLandingPage({
             </div>
 
             <p className="landing-stage-caption">
-              {t.landing.stageHint} ({t.shells[previewShell]}) · {t.landing.stagePlayNote}
+              {landing.stageHint} ({t.shells[previewShell]}) · {landing.stagePlayNote}
             </p>
           </div>
         </section>
@@ -692,8 +735,8 @@ export function WebLandingPage({
         {/* Section 2 : Vidéo de démonstration 60 ips auto-hébergée (zéro traceur) */}
         <section id="demo" className="landing-section landing-demo-section">
           <div className="landing-section-head landing-demo-head">
-            <h2 className="landing-section-title">{t.landing.demoTitle}</h2>
-            <p className="landing-section-copy">{t.landing.demoSubtitle}</p>
+            <h2 className="landing-section-title">{landing.demoTitle}</h2>
+            <p className="landing-section-copy">{landing.demoSubtitle}</p>
           </div>
 
           <div className="landing-demo-frame">
@@ -712,12 +755,12 @@ export function WebLandingPage({
               <button
                 type="button"
                 className="landing-demo-poster-btn"
-                aria-label={t.landing.demoPlayAria}
+                aria-label={landing.demoPlayAria}
                 onClick={() => setVideoPlaying(true)}
               >
                 <img
                   src={lang === 'fr' ? '/og-serom.jpg' : '/media/poster-en.jpg'}
-                  alt={t.landing.demoTitle}
+                  alt={landing.demoTitle}
                   className="landing-demo-poster-img"
                   loading="lazy"
                   width={1200}
@@ -727,39 +770,39 @@ export function WebLandingPage({
                 <span className="landing-demo-play" aria-hidden="true">
                   <Play size={28} fill="currentColor" />
                 </span>
-                <span className="landing-demo-badge">{t.landing.demoBadge}</span>
+                <span className="landing-demo-badge">{landing.demoBadge}</span>
               </button>
             )}
           </div>
 
-          <p className="landing-demo-caption">{t.landing.demoCaption}</p>
+          <p className="landing-demo-caption">{landing.demoCaption}</p>
         </section>
 
         {/* Section 2b : Galerie réelle Android (mode paysage interactif + 4 écrans UI) */}
         <section id="apercu" className="landing-section landing-section-tinted">
           <div className="landing-section-head">
-            <h2 className="landing-section-title">{t.landing.screensTitle}</h2>
-            <p className="landing-section-copy">{t.landing.screensIntro}</p>
+            <h2 className="landing-section-title">{landing.screensTitle}</h2>
+            <p className="landing-section-copy">{landing.screensIntro}</p>
           </div>
 
           {(() => {
             const activeLandscape =
-              t.landing.screensLandscapeItems.find(
+              landing.screensLandscapeItems.find(
                 (item) => item.id === landscapePreview
-              ) ?? t.landing.screensLandscapeItems[0];
+              ) ?? landing.screensLandscapeItems[0];
 
             return (
               <div className="landing-landscape-showcase">
                 <div className="landing-landscape-bar">
                   <h3 className="landing-landscape-heading">
-                    {t.landing.screensLandscapeHeading}
+                    {landing.screensLandscapeHeading}
                   </h3>
                   <div
                     className="landing-mode-segmented landing-landscape-tabs"
                     role="tablist"
-                    aria-label={t.landing.screensLandscapeTabsAria}
+                    aria-label={landing.screensLandscapeTabsAria}
                   >
-                    {t.landing.screensLandscapeItems.map((item) => (
+                    {landing.screensLandscapeItems.map((item) => (
                       <button
                         key={item.id}
                         type="button"
@@ -795,7 +838,7 @@ export function WebLandingPage({
           })()}
 
           <div className="landing-screens-grid">
-            {t.landing.screensPortraitItems.map((item) => (
+            {landing.screensPortraitItems.map((item) => (
               <figure key={item.id} className="landing-screen-card">
                 <div className="landing-screen-frame">
                   <img
@@ -820,12 +863,12 @@ export function WebLandingPage({
         {/* Section 3 : 9 consoles en grille architecturale */}
         <section id="consoles" className="landing-section">
           <div className="landing-section-head">
-            <h2 className="landing-section-title">{t.landing.consolesTitle}</h2>
-            <p className="landing-section-copy">{t.landing.consolesIntro}</p>
+            <h2 className="landing-section-title">{landing.consolesTitle}</h2>
+            <p className="landing-section-copy">{landing.consolesIntro}</p>
           </div>
 
           <div className="landing-consoles-grid">
-            {t.landing.consoleItems.map((item) => (
+            {landing.consoleItems.map((item) => (
               <article key={item.code} className="landing-console-row">
                 <div className="landing-console-head">
                   <span className="landing-console-code">{item.code}</span>
@@ -834,7 +877,7 @@ export function WebLandingPage({
                 <p className="landing-console-detail">{item.detail}</p>
                 {item.androidOnly && (
                   <p className="landing-console-note">
-                    {t.landing.consolesAndroidOnlyNote}
+                    {landing.consolesAndroidOnlyNote}
                   </p>
                 )}
               </article>
@@ -845,11 +888,11 @@ export function WebLandingPage({
         {/* Section 3 : Points forts éditoriaux */}
         <section className="landing-section landing-section-tinted">
           <div className="landing-section-head">
-            <h2 className="landing-section-title">{t.landing.featuresTitle}</h2>
+            <h2 className="landing-section-title">{landing.featuresTitle}</h2>
           </div>
 
           <div className="landing-features-grid">
-            {t.landing.features.map((feat) => (
+            {landing.features.map((feat) => (
               <div key={feat.title} className="landing-feature-item">
                 <h3 className="landing-feature-title">{feat.title}</h3>
                 <p className="landing-feature-body">{feat.body}</p>
@@ -861,8 +904,8 @@ export function WebLandingPage({
         {/* Section 4 : Comparatif honnête Android vs Web (responsive-table sémantique) */}
         <section id="comparatif" className="landing-section">
           <div className="landing-section-head">
-            <h2 className="landing-section-title">{t.landing.compareTitle}</h2>
-            <p className="landing-section-copy">{t.landing.compareIntro}</p>
+            <h2 className="landing-section-title">{landing.compareTitle}</h2>
+            <p className="landing-section-copy">{landing.compareIntro}</p>
           </div>
 
           <div
@@ -873,19 +916,19 @@ export function WebLandingPage({
           >
             <table className="landing-compare-table" style={tableLabelVars}>
               <caption id="serom-compare-caption" className="sr-only">
-                {t.landing.compareCaption}
+                {landing.compareCaption}
               </caption>
               <thead>
                 <tr>
-                  <th scope="col">{t.landing.compareColCriterion}</th>
+                  <th scope="col">{landing.compareColCriterion}</th>
                   <th scope="col" className="is-android-col">
-                    {t.landing.compareColAndroid}
+                    {landing.compareColAndroid}
                   </th>
-                  <th scope="col">{t.landing.compareColWeb}</th>
+                  <th scope="col">{landing.compareColWeb}</th>
                 </tr>
               </thead>
               <tbody>
-                {t.landing.compareRows.map((row) => (
+                {landing.compareRows.map((row) => (
                   <tr key={row.criterion}>
                     <th scope="row">{row.criterion}</th>
                     <td className="is-android-cell">{row.android}</td>
@@ -897,6 +940,49 @@ export function WebLandingPage({
           </div>
         </section>
 
+        {/* Section 4a : Guides pratiques SEO (3 pages dédiées FR/EN) */}
+        <section
+          id="guides"
+          className="landing-section"
+          aria-labelledby="landing-guides-heading"
+        >
+          <div className="landing-section-head">
+            <h2 id="landing-guides-heading" className="landing-section-title">
+              {landing.guidesTitle}
+            </h2>
+            <p className="landing-section-copy">{landing.guidesIntro}</p>
+          </div>
+
+          <div className="landing-guides-grid">
+            {landing.guidesItems.map((item) => {
+              const href = buildWebRoutePath('guide', lang, item.slug);
+              return (
+                <a
+                  key={item.slug}
+                  href={href}
+                  className="landing-guide-card"
+                  onClick={(e) => {
+                    if (onOpenGuide) {
+                      e.preventDefault();
+                      onOpenGuide(item.slug);
+                    }
+                  }}
+                >
+                  <div className="landing-guide-card-top">
+                    <span className="landing-guide-tag">{item.tag}</span>
+                    <h3 className="landing-guide-title">{item.title}</h3>
+                    <p className="landing-guide-summary">{item.summary}</p>
+                  </div>
+                  <span className="landing-guide-cta">
+                    <span>{landing.guidesReadMore}</span>
+                    <ArrowRight size={15} aria-hidden="true" />
+                  </span>
+                </a>
+              );
+            })}
+          </div>
+        </section>
+
         {/* Section 4b : FAQ courte en accordéon natif (details/summary accessible) */}
         <section
           id="faq"
@@ -905,13 +991,13 @@ export function WebLandingPage({
         >
           <div className="landing-section-head">
             <h2 id="landing-faq-heading" className="landing-section-title">
-              {t.landing.faqTitle}
+              {landing.faqTitle}
             </h2>
-            <p className="landing-section-copy">{t.landing.faqIntro}</p>
+            <p className="landing-section-copy">{landing.faqIntro}</p>
           </div>
 
           <div className="landing-faq-list">
-            {t.landing.faqItems.map((item) => (
+            {landing.faqItems.map((item) => (
               <details key={item.question} className="landing-faq-item">
                 <summary className="landing-faq-summary">
                   <span>{item.question}</span>
@@ -926,8 +1012,8 @@ export function WebLandingPage({
 
         {/* Section 5 : Appel à l'action final */}
         <section className="landing-section landing-closing">
-          <h2 className="landing-section-title">{t.landing.closingTitle}</h2>
-          <p className="landing-section-copy">{t.landing.closingBody}</p>
+          <h2 className="landing-section-title">{landing.closingTitle}</h2>
+          <p className="landing-section-copy">{landing.closingBody}</p>
           <div className="landing-closing-actions">
             {GOOGLE_PLAY_URL && (
               <a
@@ -937,7 +1023,7 @@ export function WebLandingPage({
                 className="landing-cta-primary"
               >
                 <GooglePlayGlyph size={18} />
-                <span>{t.landing.ctaAndroidReady}</span>
+                <span>{landing.ctaAndroidReady}</span>
               </a>
             )}
             <button
@@ -948,7 +1034,7 @@ export function WebLandingPage({
               onClick={onOpenWebEmulator}
             >
               <Play size={16} fill="currentColor" />
-              <span>{t.landing.closingWebLink}</span>
+              <span>{landing.closingWebLink}</span>
             </button>
           </div>
         </section>
@@ -959,22 +1045,37 @@ export function WebLandingPage({
           <div className="landing-footer-brand">
             <BrandLogo />
           </div>
-          <p className="landing-footer-note">{t.landing.footerNote}</p>
+          <p className="landing-footer-note">{landing.footerNote}</p>
           <div className="landing-footer-links">
             <button
               type="button"
               className="landing-footer-link"
               onClick={onOpenWebEmulator}
             >
-              {t.landing.footerWebApp}
+              {landing.footerWebApp}
             </button>
+            <a
+              href={lang === 'en' ? '/en/skins' : '/skins'}
+              className="landing-footer-link"
+              onClick={(e) => {
+                if (onOpenSkinsHub) {
+                  e.preventDefault();
+                  onOpenSkinsHub();
+                }
+              }}
+            >
+              {landing.navSkins}
+            </a>
+            <a href="#guides" className="landing-footer-link">
+              {landing.footerGuides}
+            </a>
             <a
               href={ANDROID_SOURCE_URL}
               target="_blank"
               rel="noopener noreferrer"
               className="landing-footer-link"
             >
-              <span>{t.landing.footerOpenSource}</span>
+              <span>{landing.footerOpenSource}</span>
               <ExternalLink size={13} aria-hidden="true" />
             </a>
             <a
@@ -983,7 +1084,7 @@ export function WebLandingPage({
               rel="noopener noreferrer"
               className="landing-footer-link"
             >
-              <span>{t.landing.footerLegal}</span>
+              <span>{landing.footerLegal}</span>
               <ExternalLink size={13} aria-hidden="true" />
             </a>
             <a
@@ -992,12 +1093,12 @@ export function WebLandingPage({
               rel="noopener noreferrer"
               className="landing-footer-link"
             >
-              <span>{t.landing.footerPrivacy}</span>
+              <span>{landing.footerPrivacy}</span>
               <ExternalLink size={13} aria-hidden="true" />
             </a>
           </div>
         </div>
-        <p className="landing-footer-disclaimer">{t.landing.footerDisclaimer}</p>
+        <p className="landing-footer-disclaimer">{landing.footerDisclaimer}</p>
       </footer>
     </div>
   );

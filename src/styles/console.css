@@ -21,6 +21,22 @@
     env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
+/* En paysage sur smartphone, étendre la coque 100 % bord à bord (y compris sous le poinçon caméra)
+   afin que l'image centrale 4:3 / 3:2 occupe toute la hauteur sans bande noire latérale. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .player-viewport.is-landscape-mode {
+    padding: 0;
+  }
+
+  .player-viewport.is-landscape-mode .console-chassis.is-landscape {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+}
+
 /* Châssis principal de la console */
 .console-chassis {
   position: relative;
@@ -446,7 +462,8 @@ body.is-native-playing #root,
 .shell-theme-minimal .pill-rubber-btn,
 .shell-theme-minimal .pill-flat-btn,
 .shell-theme-minimal .pill-round-btn,
-.shell-theme-minimal .menu-emblem-btn {
+.shell-theme-minimal .menu-emblem-btn,
+.shell-theme-minimal .ps1-analog-pill {
   box-shadow: none;
   border-color: rgba(255, 255, 255, 0.34);
   backdrop-filter: blur(4px);
@@ -462,7 +479,7 @@ body.is-native-playing #root,
 .floating-gamepad-menu-btn {
   position: absolute;
   top: max(10px, env(safe-area-inset-top));
-  left: 10px;
+  left: max(10px, env(safe-area-inset-left));
   z-index: 42;
   width: 34px;
   height: 34px;
@@ -476,36 +493,88 @@ body.is-native-playing #root,
   backdrop-filter: blur(8px);
 }
 
-/* Grille aimantée et zones tactiles (hitboxes) en Mode Édition */
+/* Grille aimantée, guides d'alignement et zones tactiles (hitboxes) en Mode Édition */
 .controls-deck.has-snap-grid::before {
   content: '';
   position: absolute;
   inset: 0;
   pointer-events: none;
   background-image:
-    radial-gradient(rgba(199, 255, 43, 0.26) 1px, transparent 1px),
+    radial-gradient(rgba(199, 255, 43, 0.34) 1.5px, transparent 1.5px),
     linear-gradient(
       to right,
       transparent calc(50% - 0.5px),
-      rgba(0, 210, 180, 0.22) 50%,
+      rgba(0, 210, 180, 0.28) 50%,
       transparent calc(50% + 0.5px)
     ),
     linear-gradient(
       to bottom,
       transparent calc(50% - 0.5px),
-      rgba(0, 210, 180, 0.22) 50%,
+      rgba(0, 210, 180, 0.28) 50%,
       transparent calc(50% + 0.5px)
     );
-  background-size: 20px 20px, 100% 100%, 100% 100%;
+  background-size: 4% 4%, 100% 100%, 100% 100%;
+  background-position: 0 0, 0 0, 0 0;
   z-index: 0;
+}
+
+.edit-snap-guide {
+  position: absolute;
+  pointer-events: none;
+  z-index: 38;
+}
+
+.edit-snap-guide.is-vertical {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 210, 180, 0.16) 0%,
+    #c7ff2b 18%,
+    #00e5c8 50%,
+    #c7ff2b 82%,
+    rgba(0, 210, 180, 0.16) 100%
+  );
+  box-shadow: 0 0 10px rgba(199, 255, 43, 0.72);
+}
+
+.edit-snap-guide.is-vertical.is-mirror {
+  width: 0;
+  background: none;
+  border-left: 1.5px dashed rgba(0, 229, 200, 0.85);
+  box-shadow: 0 0 8px rgba(0, 210, 180, 0.45);
+}
+
+.edit-snap-guide.is-horizontal {
+  left: 0;
+  right: 0;
+  height: 2px;
+  transform: translateY(-50%);
+  background: linear-gradient(
+    to right,
+    rgba(0, 210, 180, 0.16) 0%,
+    #c7ff2b 18%,
+    #00e5c8 50%,
+    #c7ff2b 82%,
+    rgba(0, 210, 180, 0.16) 100%
+  );
+  box-shadow: 0 0 10px rgba(199, 255, 43, 0.72);
 }
 
 .control-group-anchor.has-hitbox-ring button,
 .control-group-anchor.has-hitbox-ring .dpad-well,
-.control-group-anchor.has-hitbox-ring .analog-base {
-  outline: 1.5px solid rgba(0, 210, 180, 0.72);
+.control-group-anchor.has-hitbox-ring .n64-stick-well,
+.control-group-anchor.has-hitbox-ring .diamond-btn,
+.control-group-anchor.has-hitbox-ring .ab-button,
+.control-group-anchor.has-hitbox-ring .ab-flat-button,
+.control-group-anchor.has-hitbox-ring .md3-button,
+.control-group-anchor.has-hitbox-ring .md6-button,
+.control-group-anchor.has-hitbox-ring .n64-face-btn {
+  outline: 1.5px solid rgba(0, 210, 180, 0.78);
   outline-offset: 4px;
-  box-shadow: 0 0 0 6px rgba(0, 210, 180, 0.14);
+  box-shadow: 0 0 0 6px rgba(0, 210, 180, 0.16);
 }
 
 /* --- Canvas source caché pour la séparation temps réel des 2 écrans DS --- */
@@ -918,6 +987,11 @@ body.is-native-playing #root,
   filter: contrast(0.98) blur(0.35px);
 }
 
+.filter-crt .emulator-canvas {
+  image-rendering: auto;
+  filter: contrast(1.06) saturate(1.08);
+}
+
 /* Matrice LCD rétro fine et discrète pour garder les textes lisibles */
 .screen-lcd-grid {
   position: absolute;
@@ -928,6 +1002,26 @@ body.is-native-playing #root,
     linear-gradient(90deg, rgba(0, 0, 0, 0.2) 1px, transparent 1px);
   background-size: 3px 3px;
   opacity: 0.28;
+}
+
+/* Équivalent Web des scanlines TV cathodique (sur Android, ShaderConfig.CRT OpenGL ES gère le rendu) */
+.screen-crt-scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.28) 0px,
+      rgba(0, 0, 0, 0.28) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    radial-gradient(
+      ellipse at center,
+      transparent 66%,
+      rgba(0, 0, 0, 0.34) 100%
+    );
 }
 
 .screen-glass-sheen {
@@ -1023,8 +1117,8 @@ body.is-native-playing #root,
 
 .control-group-anchor.is-edit-mode {
   cursor: grab;
-  padding: 10px;
-  border-radius: 22px;
+  padding: 6px;
+  border-radius: 20px;
   border: 2px dashed rgba(199, 255, 43, 0.72);
   background: rgba(12, 16, 22, 0.28);
 }
@@ -1461,43 +1555,23 @@ body.is-native-playing #root,
   transform: translateY(-50%) scale(0.93);
 }
 
-/* --- Gâchettes L & R (GBA & DS) --- */
-.shoulders-row {
-  width: min(88vw, 400px);
-  display: flex;
+/* --- Gâchettes L & R indépendantes (GBA, SNES, DS, N64, PSP, PS1) --- */
+.shoulder-trigger-group {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 24px;
+  justify-content: center;
 }
 
-.console-chassis.is-landscape .shoulders-row {
-  width: min(92vw, 900px);
-}
-
-/* Gâchettes DS portrait façon Delta : alignées bord à bord directement sous l'écran du bas */
-.console-model-ds.is-portrait .shoulders-row {
-  width: var(--ds-screen-width, min(92vw, 370px));
-  gap: 16px;
-}
-
+/* Gâchettes DS portrait façon Delta : alignées directement sous l'écran du bas */
 .console-model-ds.is-portrait .shoulder-btn {
-  width: 42%;
-  max-width: 148px;
+  width: 136px;
   height: 30px;
   border-radius: 5px 5px 14px 14px;
 }
 
 /* Gâchettes DS horizontal côte à côte façon Delta : L sous l'écran gauche, R sous l'écran droit */
-.console-chassis.is-ds-side-by-side .shoulders-row {
-  width: min(var(--ds-pair-width, 520px), 52vw);
-  max-width: 400px;
-  gap: 12px;
-  justify-content: center;
-}
-
 .console-chassis.is-ds-side-by-side .shoulder-btn {
-  flex: 1;
-  max-width: 156px;
+  width: 142px;
   height: 30px;
   border-radius: 4px 4px 12px 12px;
 }
@@ -1530,16 +1604,10 @@ body.is-native-playing #root,
   border-radius: 10px 18px 10px 16px;
 }
 
-/* --- Ergonomie N64 façon Delta : L/R bord à bord, Stick 3D + Croix à gauche,
+/* --- Ergonomie N64 façon Delta : L et R séparés, Stick 3D + Croix indépendants à gauche,
    triangle Z/B/A + losange C à droite, Menu/START au centre --- */
-.console-model-n64.is-portrait .shoulders-row {
-  width: min(98vw, 430px);
-  gap: 24px;
-}
-
 .console-model-n64.is-portrait .shoulder-btn {
-  width: 34%;
-  max-width: 136px;
+  width: 126px;
   height: 30px;
 }
 
@@ -1551,10 +1619,6 @@ body.is-native-playing #root,
   border-radius: 4px 4px 4px 16px;
 }
 
-.console-model-n64.is-landscape .shoulders-row {
-  width: min(94vw, 880px);
-}
-
 .console-model-n64.is-landscape .shoulder-btn-l,
 .console-model-n64.is-landscape .shoulder-btn-r {
   width: 106px;
@@ -1562,29 +1626,10 @@ body.is-native-playing #root,
   border-radius: 999px;
 }
 
-.n64-left-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 18px;
-}
-
-.console-model-n64.is-landscape .n64-left-stack {
-  gap: 10px;
-}
-
-.n64-dpad-wrap {
-  width: 118px;
-  height: 118px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.n64-dpad-wrap .dpad-well {
-  transform: scale(0.82);
-  background: transparent;
-  box-shadow: none;
+/* Gâchettes PSP portrait : profil fin large */
+.console-model-psp.is-portrait .shoulder-btn {
+  width: 108px;
+  height: 34px;
 }
 
 /* Stick analogique N64 SéROM (Labo Circulaire : puits rond gravé + 4 repères + chapeau anthracite cerclé) */
@@ -1894,13 +1939,13 @@ body.is-native-playing #root,
 }
 
 .console-chassis.is-landscape:not(.is-ds-side-by-side):not(.console-model-n64)
-  .shoulder-btn-l {
+  .shoulder-btn-l:not(.shoulder-btn-quad) {
   width: 112px;
   border-radius: 28px 10px 14px 10px;
 }
 
 .console-chassis.is-landscape:not(.is-ds-side-by-side):not(.console-model-n64)
-  .shoulder-btn-r {
+  .shoulder-btn-r:not(.shoulder-btn-quad) {
   width: 112px;
   border-radius: 10px 28px 10px 14px;
 }
@@ -3290,4 +3335,623 @@ body.is-native-playing #root,
   .glass-dock-resume {
     height: 42px;
   }
+}
+
+/* --- Coque PS1 Gamma Dual : losange géométrique monochrome, 4 gâchettes L1/L2/R1/R2,
+   2 sticks symétriques sous la croix & le losange en mode Analogique + pilule ANALOG LED --- */
+.diamond-well.is-ps1-geometric .diamond-btn {
+  padding: 0;
+}
+
+.ps1-geo-svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+  opacity: 0.94;
+}
+
+.shoulder-pair {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.shoulder-btn-quad {
+  width: 72px;
+  height: 31px;
+  font-size: 0.84rem;
+  letter-spacing: 0.04em;
+}
+
+.shoulder-btn-l.shoulder-btn-quad {
+  border-radius: 5px 5px 15px 5px;
+}
+
+.shoulder-btn-r.shoulder-btn-quad {
+  border-radius: 5px 5px 5px 15px;
+}
+
+.shoulder-btn-l2.shoulder-btn-quad {
+  width: 58px;
+  height: 27px;
+  font-size: 0.77rem;
+  border-radius: 5px 5px 11px 5px;
+  opacity: 0.9;
+}
+
+.shoulder-btn-r2.shoulder-btn-quad {
+  width: 58px;
+  height: 27px;
+  font-size: 0.77rem;
+  border-radius: 5px 5px 5px 11px;
+  opacity: 0.9;
+}
+
+/* Paysage PS1 Gamma Dual : paires indépendantes [L1][L2] et [R2][R1] en haut des ailes */
+.console-chassis.is-landscape .shoulder-pair {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.console-chassis.is-landscape .shoulder-btn-quad {
+  width: 68px;
+  height: 30px;
+  border-radius: 999px;
+}
+
+.console-chassis.is-landscape .shoulder-btn-l2.shoulder-btn-quad,
+.console-chassis.is-landscape .shoulder-btn-r2.shoulder-btn-quad {
+  width: 58px;
+  height: 27px;
+  border-radius: 999px;
+}
+
+/* Sticks analogiques indépendants PS1 (symétriques) et PSP (généreux et bien dégagé) */
+.n64-stick-well.is-ps1-stick {
+  width: 108px;
+  height: 108px;
+}
+
+.n64-stick-well.is-ps1-stick .n64-stick-knob {
+  width: 58px;
+  height: 58px;
+}
+
+.console-chassis.is-landscape .n64-stick-well.is-ps1-stick {
+  width: 98px;
+  height: 98px;
+}
+
+.console-chassis.is-landscape .n64-stick-well.is-ps1-stick .n64-stick-knob {
+  width: 52px;
+  height: 52px;
+}
+
+.n64-stick-well.is-psp-stick {
+  width: 122px;
+  height: 122px;
+}
+
+.n64-stick-well.is-psp-stick .n64-stick-knob {
+  width: 64px;
+  height: 64px;
+}
+
+.console-chassis.is-landscape .n64-stick-well.is-psp-stick {
+  width: 112px;
+  height: 112px;
+}
+
+.console-chassis.is-landscape .n64-stick-well.is-psp-stick .n64-stick-knob {
+  width: 58px;
+  height: 58px;
+}
+
+/* Bloc système PS1 : pilule ANALOG (LED) + SELECT / MENU / START */
+.system-row.is-ps1-system {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.ps1-system-bottom-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+
+.ps1-analog-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--pill-bg, rgba(25, 32, 44, 0.85));
+  color: var(--btn-shoulder-ink, #eef4fa);
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  box-shadow:
+    0 3px 7px rgba(0, 0, 0, 0.28),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18);
+  touch-action: manipulation;
+  transition: transform 60ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ps1-analog-pill:active {
+  transform: scale(0.94);
+}
+
+.ps1-analog-pill.is-analog-on {
+  border-color: rgba(199, 255, 43, 0.55);
+}
+
+.ps1-analog-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.26);
+  transition: background 150ms ease, box-shadow 150ms ease;
+}
+
+.ps1-analog-led.is-on {
+  background: #c7ff2b;
+  box-shadow: 0 0 8px rgba(199, 255, 43, 0.85);
+}
+
+/* En paysage, barre compacte horizontale relevée hors barre de gestes Android */
+.console-chassis.is-landscape .system-row.is-ps1-system {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.console-chassis.is-landscape .ps1-system-bottom-row {
+  gap: 12px;
+}
+
+.console-chassis.is-landscape .system-row.is-ps1-system .pill-btn-label {
+  display: none;
+}
+
+.console-chassis.is-landscape .ps1-analog-pill {
+  order: 2;
+  min-height: 22px;
+  padding: 2px 8px;
+  font-size: 0.62rem;
+}
+
+.console-chassis.is-landscape .ps1-system-bottom-row {
+  order: 1;
+}
+
+/* Carte changement de disque (PS1 multi-CD .m3u / .pbp) dans le Menu Pause */
+.glass-disc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.glass-disc-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.glass-disc-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.glass-disc-pill {
+  flex: 1 1 82px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(244, 248, 255, 0.9);
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.glass-disc-pill.is-active {
+  background: var(--accent-serum);
+  color: #0d131a;
+  border-color: transparent;
+}
+
+.glass-disc-pill:disabled:not(.is-active) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* --- Options tactiles action : pastille Combo L+R, Maintien (Hold) & badge flottant --- */
+.floating-hold-badge {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 36;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 229, 200, 0.72);
+  background: rgba(10, 16, 24, 0.84);
+  color: #5efce8;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+}
+
+.floating-hold-badge:active {
+  transform: translateX(-50%) scale(0.94);
+}
+
+.shoulder-btn.combo-lr-btn {
+  width: 78px;
+  height: 34px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  letter-spacing: 0.05em;
+  border-color: rgba(199, 255, 43, 0.42);
+}
+
+.shoulder-btn.is-hold-mode {
+  gap: 6px;
+}
+
+.shoulder-hold-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.38);
+  flex-shrink: 0;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.shoulder-hold-dot.is-on {
+  background: #c7ff2b;
+  box-shadow: 0 0 8px #c7ff2b;
+}
+
+.shoulder-btn.is-hold-locked {
+  border-color: #c7ff2b !important;
+  box-shadow:
+    0 0 0 2px rgba(199, 255, 43, 0.35),
+    inset 0 2px 6px rgba(0, 0, 0, 0.4) !important;
+}
+
+.edit-action-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.edit-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f3f7fc;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 700;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.edit-chip-btn.is-active {
+  background: var(--accent-serum);
+  color: #0d131a;
+  border-color: transparent;
+}
+
+/* ==========================================================================
+   Moteur de skins communautaires (.deltaskin / .manicskin / .gammaskin / .seromskin)
+   ========================================================================== */
+.player-viewport.is-community-skin-active {
+  padding: 0;
+}
+
+.console-chassis.is-community-skin-active {
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none;
+}
+
+.console-chassis.is-community-skin-active::before {
+  display: none !important;
+}
+
+.console-chassis.is-community-skin-active .shell-stage.is-community-skin-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.delta-skin-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+  background: #070a0f;
+}
+
+.delta-skin-stage.is-native-playing {
+  background: transparent;
+}
+
+/* Fond noir de remplissage (marges ratio écran ou demi-coque portrait) découpé exactement autour de GLRetroView */
+.delta-skin-stage.is-native-playing::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #070a0f;
+  pointer-events: none;
+  z-index: 0;
+  clip-path: polygon(
+    evenodd,
+    0 0,
+    100% 0,
+    100% 100%,
+    0 100%,
+    0 0,
+    var(--skin-hole-left, 0px) var(--skin-hole-top, 0px),
+    var(--skin-hole-left, 0px) var(--skin-hole-bottom, 0px),
+    var(--skin-hole-right, 0px) var(--skin-hole-bottom, 0px),
+    var(--skin-hole-right, 0px) var(--skin-hole-top, 0px),
+    var(--skin-hole-left, 0px) var(--skin-hole-top, 0px)
+  );
+}
+
+.delta-skin-bg-img {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  display: block;
+  object-fit: fill;
+}
+
+.delta-skin-item-img {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  display: block;
+  object-fit: contain;
+  transition: transform 60ms ease-out, filter 60ms ease-out;
+}
+
+.delta-skin-item-img.is-pressed {
+  transform: scale(0.93);
+  filter: brightness(0.84);
+}
+
+/* Retour visuel d'enfoncement discret pour les boutons peints dans le fond (skins Delta / Gamma) */
+.delta-skin-press-fx {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(0, 0, 0, 0.28) 72%,
+    rgba(0, 0, 0, 0.42) 100%
+  );
+  box-shadow:
+    inset 0 2px 7px rgba(0, 0, 0, 0.46),
+    0 0 0 1.5px rgba(255, 255, 255, 0.24);
+  transform: scale(0.95);
+}
+
+.delta-skin-press-fx.is-round {
+  border-radius: 50%;
+}
+
+.delta-skin-press-fx.is-pill {
+  border-radius: 12px;
+}
+
+.delta-skin-dpad-fx-box {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.delta-skin-dpad-branch {
+  position: absolute;
+  border-radius: 8px;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(0, 0, 0, 0.34) 100%
+  );
+  box-shadow: inset 0 1px 5px rgba(0, 0, 0, 0.48);
+}
+
+.delta-skin-dpad-branch.is-up {
+  left: 33%;
+  top: 4%;
+  width: 34%;
+  height: 34%;
+}
+
+.delta-skin-dpad-branch.is-down {
+  left: 33%;
+  bottom: 4%;
+  width: 34%;
+  height: 34%;
+}
+
+.delta-skin-dpad-branch.is-left {
+  left: 4%;
+  top: 33%;
+  width: 34%;
+  height: 34%;
+}
+
+.delta-skin-dpad-branch.is-right {
+  right: 4%;
+  top: 33%;
+  width: 34%;
+  height: 34%;
+}
+
+.glass-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.glass-skin-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.glass-list-row.is-unavailable {
+  opacity: 0.48;
+}
+
+.delta-skin-stick-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.delta-skin-stick-bg,
+.delta-skin-stick-cap {
+  position: absolute;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.delta-skin-stick-fallback {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.32), rgba(20, 25, 34, 0.85));
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.delta-skin-fallback-menu {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 9;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(14, 19, 28, 0.62);
+  color: #f4f8ff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(8px);
+}
+
+.glass-skin-toggle-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.glass-skin-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.glass-skin-sub {
+  font-size: 0.72rem;
+  color: rgba(235, 243, 255, 0.68);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glass-skin-note {
+  margin: 0;
+  font-size: 0.72rem;
+  color: rgba(199, 255, 43, 0.86);
+}
+
+/* Mode skin communautaire sur l'émulateur Web (serom.app/play) :
+   garde le <canvas> WebAssembly vivant sous le trou transparent du skin */
+.shell-stage.is-web-skin-stage .screen-bezel {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+.shell-stage.is-web-skin-stage .gb-bezel-stripes,
+.shell-stage.is-web-skin-stage .gg-tricolor-bars,
+.shell-stage.is-web-skin-stage .bezel-led,
+.shell-stage.is-web-skin-stage .screen-bezel-caption,
+.shell-stage.is-web-skin-stage .controls-deck {
+  display: none !important;
+}
+
+.shell-stage.is-web-skin-stage .delta-skin-stage {
+  position: absolute !important;
+  inset: 0;
+  z-index: 4;
+}
+
+.shell-stage.is-web-skin-stage .web-skin-canvas-pinned {
+  position: fixed !important;
+  z-index: 1;
+  border-radius: 4px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.shell-stage.is-web-skin-stage .web-skin-canvas-pinned .emulator-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
 }

@@ -15,6 +15,7 @@ import {
   ArrowLeft,
   Camera,
   ChevronRight,
+  Disc,
   Download,
   FastForward,
   Gamepad2,
@@ -27,6 +28,7 @@ import {
   PanelTop,
   Play,
   RectangleHorizontal,
+  RefreshCw,
   RotateCcw,
   Rows2,
   Save,
@@ -39,20 +41,26 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CONSOLES, SHELL_THEMES } from '../data/shells';
+import { useConnectedGamepads } from '../hooks/useConnectedGamepads';
 import { useI18n } from '../i18n';
 import { isNativeAndroid } from '../platform/nativeBridge';
 import type {
   CheatEntry,
   ConsoleId,
   DsScreenMode,
+  GamepadConfig,
+  InstalledCommunitySkin,
   MegaDrivePadMode,
   N64RenderMode,
   OrientationMode,
+  Ps1PadMode,
   SaveStateEntry,
   ScreenFilter,
   ShellThemeId,
 } from '../types/serom';
 import { CheatsPanel } from './CheatsPanel';
+import { GamepadConfigPanel } from './GamepadConfigPanel';
+import { WebCatalogSkinPicker } from './WebCatalogSkinPicker';
 
 interface InGameMenuDialogProps {
   open: boolean;
@@ -68,6 +76,9 @@ interface InGameMenuDialogProps {
   dsScreenMode: DsScreenMode;
   megaDrivePadMode: MegaDrivePadMode;
   n64RenderMode: N64RenderMode;
+  ps1PadMode: Ps1PadMode;
+  diskCount: number;
+  currentDisk: number;
   orientation: OrientationMode;
   canFullscreen: boolean;
   isFullscreen: boolean;
@@ -77,6 +88,20 @@ interface InGameMenuDialogProps {
   paused: boolean;
   saveStates: SaveStateEntry[];
   activeCheatsCount: number;
+  gamepadConfig: GamepadConfig;
+  onUpdateGamepadConfig: (next: GamepadConfig) => void;
+  /** Skin communautaire importé compatible avec cette console (null si absent ou autre console) */
+  matchingSkinName?: string | null;
+  matchingSkinHasPortrait?: boolean;
+  matchingSkinHasLandscape?: boolean;
+  isCommunitySkinActive?: boolean;
+  useImportedSkin?: boolean;
+  importingSkin?: boolean;
+  onActivateImportedSkin?: () => void;
+  onImportCommunitySkin?: () => Promise<void>;
+  onInstallWebCatalogSkin?: (downloadUrl: string, fileName: string) => Promise<void>;
+  onDeleteCommunitySkin?: () => Promise<void>;
+  installedSkin?: InstalledCommunitySkin | null;
   onClose: () => void;
   onTogglePause: () => void;
   onCreateSaveState: () => Promise<void>;
@@ -93,6 +118,8 @@ interface InGameMenuDialogProps {
   onCycleDsScreenMode: () => void;
   onChangeMegaDrivePadMode: (mode: MegaDrivePadMode) => void;
   onChangeN64RenderMode: (mode: N64RenderMode) => void;
+  onChangePs1PadMode: (mode: Ps1PadMode) => void;
+  onChangeDisk: (index: number) => Promise<void>;
   onToggleOrientation: () => void;
   onToggleFullscreen: () => Promise<void>;
   onScreenshot: () => Promise<void>;
@@ -107,7 +134,7 @@ interface InGameMenuDialogProps {
   onNotify: (message: string) => void;
 }
 
-type GlassSubView = 'grid' | 'states' | 'cheats' | 'options';
+type GlassSubView = 'grid' | 'states' | 'cheats' | 'options' | 'gamepad';
 
 export function InGameMenuDialog({
   open,
@@ -123,6 +150,9 @@ export function InGameMenuDialog({
   dsScreenMode,
   megaDrivePadMode,
   n64RenderMode,
+  ps1PadMode,
+  diskCount,
+  currentDisk,
   orientation,
   canFullscreen,
   isFullscreen,
@@ -132,6 +162,19 @@ export function InGameMenuDialog({
   paused,
   saveStates,
   activeCheatsCount,
+  gamepadConfig,
+  onUpdateGamepadConfig,
+  matchingSkinName = null,
+  matchingSkinHasPortrait = false,
+  matchingSkinHasLandscape = false,
+  isCommunitySkinActive = false,
+  useImportedSkin = false,
+  importingSkin = false,
+  onActivateImportedSkin,
+  onImportCommunitySkin,
+  onInstallWebCatalogSkin,
+  onDeleteCommunitySkin,
+  installedSkin = null,
   onClose,
   onTogglePause,
   onCreateSaveState,
@@ -148,6 +191,8 @@ export function InGameMenuDialog({
   onCycleDsScreenMode,
   onChangeMegaDrivePadMode,
   onChangeN64RenderMode,
+  onChangePs1PadMode,
+  onChangeDisk,
   onToggleOrientation,
   onToggleFullscreen,
   onScreenshot,
@@ -168,6 +213,7 @@ export function InGameMenuDialog({
   const [subView, setSubView] = useState<GlassSubView>('grid');
   const [savingQuick, setSavingQuick] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  const [switchingDisk, setSwitchingDisk] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [pendingAction, setPendingAction] = useState<{
     type: 'load' | 'delete';
@@ -176,10 +222,14 @@ export function InGameMenuDialog({
   const [busyPending, setBusyPending] = useState(false);
 
   const spec = CONSOLES[consoleId];
+  const { count: connectedGamepadsCount } = useConnectedGamepads({
+    trackLiveInput: false,
+  });
 
   const filters: { value: ScreenFilter; label: string }[] = [
     { value: 'sharp', label: t.settings.filterSharp },
     { value: 'lcd', label: t.settings.filterLcd },
+    { value: 'crt', label: t.settings.filterCrt },
     { value: 'soft', label: t.settings.filterSoft },
   ];
 
@@ -290,9 +340,11 @@ export function InGameMenuDialog({
       ? t.inGameMenu.statesTitle
       : subView === 'cheats'
         ? t.v110.cheats.title
-        : subView === 'options'
-          ? t.inGameMenu.optionsTitle
-          : gameTitle;
+        : subView === 'gamepad'
+          ? t.controlsAdvanced.pauseMenuRowTitle
+          : subView === 'options'
+            ? t.inGameMenu.optionsTitle
+            : gameTitle;
 
   return (
     <dialog
@@ -342,33 +394,59 @@ export function InGameMenuDialog({
             >
               <Play size={16} fill="currentColor" />
             </button>
-          ) : canFullscreen ? (
-            <button
-              type="button"
-              className={`glass-fs-pill ${isFullscreen ? 'is-active' : ''}`}
-              aria-pressed={isFullscreen}
-              aria-label={
-                isFullscreen
-                  ? t.inGameMenu.exitFullscreen
-                  : t.inGameMenu.fullscreen
-              }
-              title={
-                isFullscreen
-                  ? t.inGameMenu.exitFullscreen
-                  : t.inGameMenu.fullscreen
-              }
-              onClick={() => {
-                void onToggleFullscreen();
-              }}
-            >
-              {isFullscreen ? (
-                <Minimize2 size={15} />
-              ) : (
-                <Maximize2 size={15} />
-              )}
-            </button>
           ) : (
-            <span className="glass-header-spacer" aria-hidden="true" />
+            <div className="glass-header-actions">
+              <button
+                type="button"
+                className="glass-fs-pill"
+                aria-label={
+                  orientation === 'portrait'
+                    ? t.v110.pauseMenu.orientationToLandscape
+                    : t.v110.pauseMenu.orientationToPortrait
+                }
+                title={
+                  orientation === 'portrait'
+                    ? t.v110.pauseMenu.orientationToLandscape
+                    : t.v110.pauseMenu.orientationToPortrait
+                }
+                onClick={() => {
+                  onToggleOrientation();
+                  onClose();
+                }}
+              >
+                {orientation === 'portrait' ? (
+                  <RectangleHorizontal size={16} />
+                ) : (
+                  <Smartphone size={16} />
+                )}
+              </button>
+              {canFullscreen && !isNativeAndroid() && (
+                <button
+                  type="button"
+                  className={`glass-fs-pill ${isFullscreen ? 'is-active' : ''}`}
+                  aria-pressed={isFullscreen}
+                  aria-label={
+                    isFullscreen
+                      ? t.inGameMenu.exitFullscreen
+                      : t.inGameMenu.fullscreen
+                  }
+                  title={
+                    isFullscreen
+                      ? t.inGameMenu.exitFullscreen
+                      : t.inGameMenu.fullscreen
+                  }
+                  onClick={() => {
+                    void onToggleFullscreen();
+                  }}
+                >
+                  {isFullscreen ? (
+                    <Minimize2 size={15} />
+                  ) : (
+                    <Maximize2 size={15} />
+                  )}
+                </button>
+              )}
+            </div>
           )}
         </header>
 
@@ -486,6 +564,29 @@ export function InGameMenuDialog({
                         <span>Mega Drive</span>
                       </span>
                     </button>
+                  ) : consoleId === 'ps1' ? (
+                    <button
+                      type="button"
+                      className={`glass-tool-card ${
+                        ps1PadMode === 'analog' ? 'is-active' : ''
+                      }`}
+                      onClick={() => {
+                        onChangePs1PadMode(
+                          ps1PadMode === 'analog' ? 'standard' : 'analog'
+                        );
+                        onClose();
+                      }}
+                    >
+                      <Gamepad2 size={22} strokeWidth={2} />
+                      <span className="glass-tool-copy">
+                        <strong>
+                          {ps1PadMode === 'analog'
+                            ? t.inGameMenu.ps1PadTileAnalog
+                            : t.inGameMenu.ps1PadTileStandard}
+                        </strong>
+                        <span>PS1</span>
+                      </span>
+                    </button>
                   ) : (
                     <button
                       type="button"
@@ -521,8 +622,15 @@ export function InGameMenuDialog({
                 <div className="glass-rows-card">
                   <button
                     type="button"
-                    className="glass-list-row"
+                    className={`glass-list-row ${
+                      isCommunitySkinActive ? 'is-unavailable' : ''
+                    }`}
+                    aria-disabled={isCommunitySkinActive}
                     onClick={() => {
+                      if (isCommunitySkinActive) {
+                        onNotify(t.skins.editUnavailableToast);
+                        return;
+                      }
                       onClose();
                       onEnterEditMode();
                     }}
@@ -533,6 +641,25 @@ export function InGameMenuDialog({
                     <span className="glass-row-copy">
                       <strong>{t.inGameMenu.controlsAndScreen}</strong>
                       <span>{t.v110.pauseMenu.controlsDesc}</span>
+                    </span>
+                    <ChevronRight size={17} className="glass-row-chevron" />
+                  </button>
+
+                  <button
+                    type="button"
+                    className="glass-list-row"
+                    onClick={() => setSubView('gamepad')}
+                  >
+                    <span className="glass-row-icon">
+                      <Gamepad2 size={18} />
+                    </span>
+                    <span className="glass-row-copy">
+                      <strong>{t.controlsAdvanced.pauseMenuRowTitle}</strong>
+                      <span>
+                        {t.controlsAdvanced.pauseMenuRowDesc(
+                          connectedGamepadsCount
+                        )}
+                      </span>
                     </span>
                     <ChevronRight size={17} className="glass-row-chevron" />
                   </button>
@@ -553,6 +680,57 @@ export function InGameMenuDialog({
                   </button>
                 </div>
               </div>
+
+              {consoleId === 'ps1' && diskCount > 1 && (
+                <div className="glass-group">
+                  <div className="glass-disc-card">
+                    <div className="glass-disc-head">
+                      <span className="glass-row-icon">
+                        <Disc size={18} />
+                      </span>
+                      <span className="glass-row-copy">
+                        <strong>{t.inGameMenu.discLabel}</strong>
+                        <span>
+                          {switchingDisk
+                            ? t.inGameMenu.discSwitching
+                            : t.inGameMenu.discCurrent(
+                                currentDisk + 1,
+                                diskCount
+                              )}
+                        </span>
+                      </span>
+                    </div>
+                    <div
+                      className="glass-disc-pills"
+                      role="group"
+                      aria-label={t.inGameMenu.discLabel}
+                    >
+                      {Array.from({ length: diskCount }).map((_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          className={`glass-disc-pill ${
+                            currentDisk === idx ? 'is-active' : ''
+                          }`}
+                          disabled={switchingDisk || currentDisk === idx}
+                          aria-pressed={currentDisk === idx}
+                          onClick={async () => {
+                            if (switchingDisk || currentDisk === idx) return;
+                            setSwitchingDisk(true);
+                            try {
+                              await onChangeDisk(idx);
+                            } finally {
+                              setSwitchingDisk(false);
+                            }
+                          }}
+                        >
+                          {t.inGameMenu.discOption(idx + 1)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Groupe 3 : Sauvegarde & Chargement en zone pouce (bas) */}
               <div className="glass-thumb-saves">
@@ -592,6 +770,20 @@ export function InGameMenuDialog({
                   </span>
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* ===== SOUS-VUE : MANETTE & REMAPPING EN DIRECT ===== */}
+          {subView === 'gamepad' && (
+            <div className="glass-subpanel">
+              <GamepadConfigPanel
+                config={gamepadConfig}
+                onChange={onUpdateGamepadConfig}
+                initialConsoleId={consoleId}
+                lockedConsoleId={consoleId}
+                variant="glass"
+                onNotify={onNotify}
+              />
             </div>
           )}
 
@@ -784,63 +976,166 @@ export function InGameMenuDialog({
                   {t.inGameMenu.liveShellTitle}
                 </h2>
                 <div className="shell-swatches-grid">
-                  {SHELL_THEMES.map((theme) => (
+                  {SHELL_THEMES.map((theme) => {
+                    const isCustomActive = Boolean(
+                      matchingSkinName && useImportedSkin
+                    );
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        className="shell-swatch-btn glass-swatch-btn"
+                        aria-pressed={!isCustomActive && shellTheme === theme.id}
+                        onClick={() => onChangeShell(theme.id)}
+                      >
+                        <span
+                          className={`shell-swatch-pill ${
+                            theme.id === 'minimal' ? 'is-minimal-swatch' : ''
+                          }`}
+                          style={
+                            {
+                              background: theme.swatchPrimary,
+                              '--swatch-accent': theme.swatchAccent,
+                            } as CSSProperties
+                          }
+                        />
+                        <span className="shell-swatch-label-col">
+                          <span className="shell-swatch-name">
+                            {t.shells[theme.id]}
+                          </span>
+                          {theme.id === 'minimal' && (
+                            <span className="shell-new-pill">
+                              {t.v110.minimal.badgeNew}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {onImportCommunitySkin && (
                     <button
-                      key={theme.id}
                       type="button"
                       className="shell-swatch-btn glass-swatch-btn"
-                      aria-pressed={shellTheme === theme.id}
-                      onClick={() => onChangeShell(theme.id)}
-                    >
-                      <span
-                        className={`shell-swatch-pill ${
-                          theme.id === 'minimal' ? 'is-minimal-swatch' : ''
-                        }`}
-                        style={
-                          {
-                            background: theme.swatchPrimary,
-                            '--swatch-accent': theme.swatchAccent,
-                          } as CSSProperties
+                      aria-pressed={Boolean(matchingSkinName && useImportedSkin)}
+                      disabled={importingSkin}
+                      onClick={() => {
+                        if (matchingSkinName && onActivateImportedSkin) {
+                          onActivateImportedSkin();
+                        } else {
+                          void onImportCommunitySkin();
                         }
-                      />
+                      }}
+                    >
+                      <span className="shell-swatch-pill is-custom-skin-swatch">
+                        <Sparkles size={14} />
+                      </span>
                       <span className="shell-swatch-label-col">
                         <span className="shell-swatch-name">
-                          {t.shells[theme.id]}
+                          {t.skins.customSwatchTitle}
                         </span>
-                        {theme.id === 'minimal' && (
-                          <span className="shell-new-pill">
-                            {t.v110.minimal.badgeNew}
-                          </span>
-                        )}
+                        <span className="shell-new-pill">
+                          {matchingSkinName
+                            ? spec.shortName
+                            : t.skins.customSwatchImportBadge}
+                        </span>
                       </span>
                     </button>
-                  ))}
+                  )}
                 </div>
 
-                {shellTheme === 'minimal' && (
-                  <div className="glass-opacity-row">
-                    <div className="glass-opacity-head">
-                      <span className="glass-option-label">
-                        {t.v110.minimal.opacityTitle}
-                      </span>
-                      <span className="glass-opacity-pct tabular-nums">
-                        {minimalOpacityPct}%
-                      </span>
+                {!(matchingSkinName && useImportedSkin) &&
+                  shellTheme === 'minimal' && (
+                    <div className="glass-opacity-row">
+                      <div className="glass-opacity-head">
+                        <span className="glass-option-label">
+                          {t.v110.minimal.opacityTitle}
+                        </span>
+                        <span className="glass-opacity-pct tabular-nums">
+                          {minimalOpacityPct}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={20}
+                        max={95}
+                        step={5}
+                        value={minimalOpacityPct}
+                        aria-label={t.v110.minimal.opacityTitle}
+                        className="settings-range-slider"
+                        onChange={(e) =>
+                          onChangeMinimalOpacity(Number(e.target.value) / 100)
+                        }
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={20}
-                      max={95}
-                      step={5}
-                      value={minimalOpacityPct}
-                      aria-label={t.v110.minimal.opacityTitle}
-                      className="settings-range-slider"
-                      onChange={(e) =>
-                        onChangeMinimalOpacity(Number(e.target.value) / 100)
-                      }
-                    />
+                  )}
+
+                {matchingSkinName && useImportedSkin && (
+                  <div className="glass-skin-toggle-block">
+                    <div className="glass-skin-copy">
+                      <span className="glass-option-label">
+                        {matchingSkinName}
+                      </span>
+                      {matchingSkinHasLandscape && !matchingSkinHasPortrait && (
+                        <span className="glass-skin-note">
+                          {t.skins.inGameOrientationNote(
+                            t.skins.landscapeBadge.toLowerCase()
+                          )}
+                        </span>
+                      )}
+                      {matchingSkinHasPortrait && !matchingSkinHasLandscape && (
+                        <span className="glass-skin-note">
+                          {t.skins.inGameOrientationNote(
+                            t.skins.portraitBadge.toLowerCase()
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="glass-skin-actions">
+                      {onImportCommunitySkin && (
+                        <button
+                          type="button"
+                          className="glass-pill-btn"
+                          disabled={importingSkin}
+                          onClick={() => void onImportCommunitySkin()}
+                        >
+                          <RefreshCw
+                            size={13}
+                            className={importingSkin ? 'is-spinning' : ''}
+                          />
+                          <span>
+                            {importingSkin
+                              ? t.skins.importingBtn
+                              : t.skins.replaceBtn}
+                          </span>
+                        </button>
+                      )}
+                      {onDeleteCommunitySkin && (
+                        <button
+                          type="button"
+                          className="glass-pill-btn is-danger"
+                          disabled={importingSkin}
+                          onClick={() => void onDeleteCommunitySkin()}
+                        >
+                          <Trash2 size={13} />
+                          <span>{t.skins.deleteBtn}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
+
+                {!__SEROM_ANDROID__ &&
+                  !isNativeAndroid() &&
+                  onInstallWebCatalogSkin && (
+                    <WebCatalogSkinPicker
+                      consoleId={consoleId}
+                      installedSkin={installedSkin}
+                      busy={importingSkin}
+                      variant="glass"
+                      onSelectRemoteSkin={onInstallWebCatalogSkin}
+                    />
+                  )}
               </section>
 
               <section className="glass-card-section">
@@ -895,6 +1190,42 @@ export function InGameMenuDialog({
                           className="segmented-option"
                           aria-pressed={n64RenderMode === opt.value}
                           onClick={() => onChangeN64RenderMode(opt.value)}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {consoleId === 'ps1' && (
+                  <div className="glass-option-row">
+                    <span className="glass-option-label">
+                      {t.inGameMenu.ps1PadLabel}
+                    </span>
+                    <div
+                      className="segmented-control glass-segmented"
+                      role="group"
+                      aria-label={t.inGameMenu.ps1PadLabel}
+                    >
+                      {(
+                        [
+                          {
+                            value: 'standard',
+                            label: t.inGameMenu.ps1PadStandard,
+                          },
+                          {
+                            value: 'analog',
+                            label: t.inGameMenu.ps1PadAnalog,
+                          },
+                        ] as { value: Ps1PadMode; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className="segmented-option"
+                          aria-pressed={ps1PadMode === opt.value}
+                          onClick={() => onChangePs1PadMode(opt.value)}
                         >
                           {opt.label}
                         </button>
@@ -974,8 +1305,10 @@ export function InGameMenuDialog({
                   </button>
                 </div>
 
-                {/* Orientation discrète conservée ici pour DS & MD dont la 4e tuile principale est spécialisée */}
-                {(consoleId === 'ds' || consoleId === 'md') && (
+                {/* Orientation discrète conservée ici pour DS, MD & PS1 dont la 4e tuile principale est spécialisée */}
+                {(consoleId === 'ds' ||
+                  consoleId === 'md' ||
+                  consoleId === 'ps1') && (
                   <button
                     type="button"
                     className="glass-pill-btn"

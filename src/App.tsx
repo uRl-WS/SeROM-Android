@@ -12,8 +12,12 @@ import { LibraryView } from './components/LibraryView';
 import { PlayerView } from './components/PlayerView';
 import { SettingsDialog, type SettingsPageId } from './components/SettingsDialog';
 import { SplashIntroOverlay } from './components/SplashIntroOverlay';
+import { WebGuidePage } from './components/WebGuidePage';
 import { WebLandingPage } from './components/WebLandingPage';
+import { WebSkinsHubPage } from './components/WebSkinsHubPage';
 import { GOOGLE_PLAY_URL } from './data/links';
+import { CONSOLES } from './data/shells';
+import { WEB_DEMO_GAMES, type WebDemoGame } from './data/webDemos';
 import { I18nProvider, useI18n } from './i18n';
 import {
   SeromStorage,
@@ -21,9 +25,17 @@ import {
   isNativeAndroid,
   saveBinaryFile,
   setNativeImmersiveMode,
+  setNativeKeepScreenOn,
   setNativeStatusBarTheme,
   subscribeAndroidBackButton,
+  type LinkedRomFolderInfo,
 } from './platform/nativeBridge';
+import {
+  deleteWebInstalledSkin,
+  installWebSkinFromFile,
+  installWebSkinFromRemoteUrl,
+  loadWebInstalledSkin,
+} from './skins/webSkinStore';
 import {
   DEFAULT_SETTINGS,
   addRom,
@@ -34,11 +46,15 @@ import {
   getSram,
   listRoms,
   listSaveStateCountsByRom,
+  loadGamepadConfig,
   loadSettings,
   registerNativeRom,
+  removeLinkedFolderRoms,
   saveBiosFile,
+  saveGamepadConfig,
   savePreferredShell,
   saveSettings,
+  syncLinkedFolderRoms,
   syncRomsSramFlags,
   toggleRomFavorite,
   updateRomMetadata,
@@ -56,10 +72,13 @@ import type {
   BiosFileName,
   BiosStatus,
   ColorSchemePreference,
+  GamepadConfig,
+  InstalledCommunitySkin,
   RomMetadata,
   SaveStateEntry,
   ShellThemeId,
 } from './types/serom';
+import { DEFAULT_GAMEPAD_CONFIG } from './utils/gamepadMapping';
 import { playUiTone } from './utils/haptics';
 import { lookupRomCover } from './utils/coverLookup';
 import { recordSessionAndMaybePromptReview } from './utils/reviewPrompt';
@@ -72,6 +91,7 @@ import {
   buildWebRoutePath,
   parseWebRoute,
   syncWebDocumentSeo,
+  type WebGuideSlug,
   type WebViewMode,
 } from './utils/webRoutes';
 
@@ -93,7 +113,7 @@ function applyColorSchemeMeta(scheme: ColorSchemePreference): void {
 }
 
 function readInitialLanguagePref(): AppLanguage {
-  if (!isNativeAndroid() && typeof window !== 'undefined') {
+  if (!__SEROM_ANDROID__ && !isNativeAndroid() && typeof window !== 'undefined') {
     return parseWebRoute(window.location.pathname, window.location.search).lang;
   }
   try {
@@ -106,20 +126,42 @@ function readInitialLanguagePref(): AppLanguage {
 }
 
 function readInitialWebView(): WebViewMode {
-  if (isNativeAndroid()) return 'emulator';
+  if (__SEROM_ANDROID__ || isNativeAndroid()) return 'emulator';
   if (typeof window === 'undefined') return 'landing';
   return parseWebRoute(window.location.pathname, window.location.search).view;
+}
+
+function readInitialGuideSlug(): WebGuideSlug {
+  if (__SEROM_ANDROID__ || isNativeAndroid()) return 'consoles';
+  if (typeof window === 'undefined') return 'consoles';
+  return (
+    parseWebRoute(window.location.pathname, window.location.search).guideSlug ??
+    'consoles'
+  );
 }
 
 const EMPTY_BIOS_STATUS: BiosStatus = {
   'bios7.bin': false,
   'bios9.bin': false,
   'firmware.bin': false,
+  'scph5502.bin': false,
+  'scph5501.bin': false,
+  'scph5500.bin': false,
+  'scph1001.bin': false,
+};
+
+const EMPTY_LINKED_FOLDER: LinkedRomFolderInfo = {
+  linked: false,
+  folderLabel: null,
+  folderUri: null,
+  writable: false,
 };
 
 interface AppShellProps {
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  gamepadConfig: GamepadConfig;
+  onUpdateGamepadConfig: (next: GamepadConfig) => void;
   initialRoms: RomMetadata[];
   initialBios: BiosStatus;
   initialCounts: Record<string, number>;
@@ -129,6 +171,8 @@ interface AppShellProps {
 function AppShell({
   settings,
   onUpdateSettings,
+  gamepadConfig,
+  onUpdateGamepadConfig,
   initialRoms,
   initialBios,
   initialCounts,
@@ -148,11 +192,19 @@ function AppShell({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>('root');
   const [importingLabel, setImportingLabel] = useState<string | null>(null);
-  const [n64AndroidModalOpen, setN64AndroidModalOpen] = useState(false);
+  const [linkedFolder, setLinkedFolder] =
+    useState<LinkedRomFolderInfo>(EMPTY_LINKED_FOLDER);
+  const [scanningFolder, setScanningFolder] = useState(false);
+  const [installedSkin, setInstalledSkin] =
+    useState<InstalledCommunitySkin | null>(null);
+  const [importingSkin, setImportingSkin] = useState(false);
+  const webSkinFileInputRef = useRef<HTMLInputElement>(null);
+  const [androidOnlyModalConsole, setAndroidOnlyModalConsole] = useState<
+    'n64' | 'ps1' | 'psp' | null
+  >(null);
   const n64DialogRef = useRef<HTMLDialogElement>(null);
-  const [webView, setWebView] = useState<'landing' | 'emulator'>(
-    readInitialWebView
-  );
+  const [webView, setWebView] = useState<WebViewMode>(readInitialWebView);
+  const [guideSlug, setGuideSlug] = useState<WebGuideSlug>(readInitialGuideSlug);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const toastRef = useRef<HTMLDivElement>(null);
@@ -177,18 +229,18 @@ function AppShell({
   }, [toast]);
   const activeSessionStartRef = useRef<number | null>(null);
 
-  // Ouverture/fermeture propre de la modale native <dialog> N64 sur Web
+  // Ouverture/fermeture propre de la modale native <dialog> N64/PS1 sur Web
   useEffect(() => {
     const dialog = n64DialogRef.current;
     if (!dialog) return;
-    if (n64AndroidModalOpen) {
+    if (androidOnlyModalConsole) {
       if (!dialog.open) {
         dialog.showModal();
       }
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [n64AndroidModalOpen]);
+  }, [androidOnlyModalConsole]);
 
   // Fallback light-dismiss (clic extérieur) lorsque closedby="any" n'est pas supporté (ex. Safari)
   useEffect(() => {
@@ -224,18 +276,21 @@ function AppShell({
   }, [webView]);
 
   useEffect(() => {
-    if (isNativeAndroid()) return;
-    syncWebDocumentSeo(webView, lang);
-  }, [webView, lang]);
+    if (__SEROM_ANDROID__ || isNativeAndroid()) return;
+    syncWebDocumentSeo(webView, lang, guideSlug);
+  }, [webView, lang, guideSlug]);
 
   useEffect(() => {
-    if (isNativeAndroid()) return;
+    if (__SEROM_ANDROID__ || isNativeAndroid()) return;
     const onPopState = () => {
       const nextRoute = parseWebRoute(
         window.location.pathname,
         window.location.search
       );
       setWebView(nextRoute.view);
+      if (nextRoute.guideSlug) {
+        setGuideSlug(nextRoute.guideSlug);
+      }
       onUpdateSettings({ language: nextRoute.lang });
     };
     window.addEventListener('popstate', onPopState);
@@ -243,30 +298,36 @@ function AppShell({
   }, [onUpdateSettings]);
 
   const navigateWebView = useCallback(
-    (next: WebViewMode) => {
-      if (isNativeAndroid()) return;
+    (next: WebViewMode, nextGuideSlug?: WebGuideSlug) => {
+      if (__SEROM_ANDROID__ || isNativeAndroid()) return;
+      const targetSlug = nextGuideSlug ?? guideSlug;
       setWebView(next);
-      const targetPath = buildWebRoutePath(next, lang);
+      if (nextGuideSlug) {
+        setGuideSlug(nextGuideSlug);
+      }
+      const targetPath = buildWebRoutePath(next, lang, targetSlug);
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     },
-    [lang]
+    [lang, guideSlug]
   );
 
   const handleWebLanguageChange = useCallback(
     (nextLang: AppLanguage) => {
       onUpdateSettings({ language: nextLang });
-      if (isNativeAndroid() || typeof window === 'undefined') return;
+      if (__SEROM_ANDROID__ || isNativeAndroid() || typeof window === 'undefined') {
+        return;
+      }
       if (nextLang === 'fr' || nextLang === 'en') {
-        const targetPath = buildWebRoutePath(webView, nextLang);
+        const targetPath = buildWebRoutePath(webView, nextLang, guideSlug);
         if (window.location.pathname !== targetPath) {
           window.history.pushState({}, '', targetPath);
         }
       }
     },
-    [onUpdateSettings, webView]
+    [onUpdateSettings, webView, guideSlug]
   );
 
   useEffect(() => {
@@ -339,7 +400,7 @@ function AppShell({
       let alreadyCount = 0;
       const newlyAdded: RomMetadata[] = [];
       let lastError: string | null = null;
-      let hitAndroidOnlyN64 = false;
+      let hitAndroidOnlyConsole: 'n64' | 'ps1' | 'psp' | null = null;
 
       try {
         for (const file of list) {
@@ -369,8 +430,13 @@ function AppShell({
             }
             importedCount += 1;
           } catch (err) {
-            if (err instanceof AndroidOnlyConsoleError && err.consoleId === 'n64') {
-              hitAndroidOnlyN64 = true;
+            if (
+              err instanceof AndroidOnlyConsoleError &&
+              (err.consoleId === 'n64' ||
+                err.consoleId === 'ps1' ||
+                err.consoleId === 'psp')
+            ) {
+              hitAndroidOnlyConsole = err.consoleId;
             } else {
               lastError =
                 err instanceof Error ? err.message : t.toasts.importError;
@@ -409,6 +475,7 @@ function AppShell({
         if (settings.autoFetchCovers && newlyAdded.length > 0) {
           void (async () => {
             for (const added of newlyAdded) {
+              if (added.coverDataUrl) continue;
               const coverDataUrl = await lookupRomCover({
                 consoleId: added.consoleId,
                 title: added.title,
@@ -427,21 +494,35 @@ function AppShell({
             }
           })();
         }
-      } else if (hitAndroidOnlyN64) {
-        setN64AndroidModalOpen(true);
+      } else if (hitAndroidOnlyConsole) {
+        setAndroidOnlyModalConsole(hitAndroidOnlyConsole);
       } else if (lastError) {
         notify(lastError, 4800);
       }
-      if (importedCount > 0 && hitAndroidOnlyN64) {
-        setN64AndroidModalOpen(true);
+      if (importedCount > 0 && hitAndroidOnlyConsole) {
+        setAndroidOnlyModalConsole(hitAndroidOnlyConsole);
       }
     },
     [notify, settings.soundEffectsEnabled, settings.autoFetchCovers, t]
   );
 
-  /** Import natif en streaming côté Android (zéro pic RAM pour les ROMs DS et archives .zip/.7z) */
+  /** Import natif en streaming côté Android (zéro pic RAM pour les ROMs DS, PS1 et archives .zip/.7z) */
   const handlePickNativeRoms = useCallback(async () => {
     setImportingLabel(t.toasts.androidImporting);
+    void setNativeKeepScreenOn(true);
+    const progressListenerPromise = SeromStorage.addListener(
+      'importProgress',
+      (ev) => {
+        setImportingLabel(
+          t.romFolder.importProgressLabel(
+            ev.fileName,
+            ev.percent,
+            ev.copiedMb,
+            ev.totalMb
+          )
+        );
+      }
+    ).catch(() => null);
     try {
       const result = await SeromStorage.pickAndImportRoms();
       if (result.cancelled) return;
@@ -449,6 +530,7 @@ function AppShell({
       let importedCount = 0;
       let restoredCount = 0;
       let alreadyCount = 0;
+      let savedToFolderCount = 0;
       const newlyAdded: RomMetadata[] = [];
       for (const item of result.imported) {
         const registered = await registerNativeRom(item);
@@ -459,6 +541,9 @@ function AppShell({
         }
         if (registered.restoredSaves) {
           restoredCount += 1;
+        }
+        if (item.savedToLinkedFolder) {
+          savedToFolderCount += 1;
         }
         importedCount += 1;
       }
@@ -480,6 +565,16 @@ function AppShell({
               : t.toasts.romAddedRestoredMany(importedCount),
             3800
           );
+        } else if (savedToFolderCount > 0 && linkedFolder.folderLabel) {
+          notify(
+            importedCount === 1
+              ? t.romFolder.savedToFolderOne(linkedFolder.folderLabel)
+              : t.romFolder.savedToFolderMany(
+                  importedCount,
+                  linkedFolder.folderLabel
+                ),
+            3400
+          );
         } else {
           notify(
             importedCount === 1
@@ -491,6 +586,7 @@ function AppShell({
         if (settings.autoFetchCovers && newlyAdded.length > 0) {
           void (async () => {
             for (const added of newlyAdded) {
+              if (added.coverDataUrl) continue;
               const coverDataUrl = await lookupRomCover({
                 consoleId: added.consoleId,
                 title: added.title,
@@ -518,9 +614,322 @@ function AppShell({
         4800
       );
     } finally {
+      void setNativeKeepScreenOn(false);
+      const handle = await progressListenerPromise;
+      await handle?.remove().catch(() => undefined);
       setImportingLabel(null);
     }
-  }, [notify, settings.soundEffectsEnabled, settings.autoFetchCovers, t]);
+  }, [
+    notify,
+    settings.soundEffectsEnabled,
+    settings.autoFetchCovers,
+    linkedFolder.folderLabel,
+    t,
+  ]);
+
+  const fetchCoversInBackground = useCallback(
+    (items: RomMetadata[]) => {
+      if (!settings.autoFetchCovers || items.length === 0) return;
+      void (async () => {
+        for (const added of items) {
+          if (added.coverDataUrl) continue;
+          const coverDataUrl = await lookupRomCover({
+            consoleId: added.consoleId,
+            title: added.title,
+            fileName: added.fileName,
+          });
+          if (coverDataUrl) {
+            const updated = await updateRomMetadata(added.id, { coverDataUrl });
+            if (updated) {
+              setRoms((prev) =>
+                prev.map((r) => (r.id === updated.id ? updated : r))
+              );
+            }
+          }
+        }
+      })();
+    },
+    [settings.autoFetchCovers]
+  );
+
+  // Au démarrage, recharge le skin communautaire installé (Android natif OU stockage Web IndexedDB)
+  useEffect(() => {
+    if (isNativeAndroid()) {
+      void SeromStorage.getInstalledSkin()
+        .then((res) => {
+          if (res.installed && res.skin) {
+            setInstalledSkin(res.skin);
+          }
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (!__SEROM_ANDROID__) {
+      void loadWebInstalledSkin()
+        .then((skin) => {
+          if (skin) setInstalledSkin(skin);
+        })
+        .catch(() => undefined);
+    }
+  }, []);
+
+  const handleImportCommunitySkin = useCallback(async () => {
+    if (importingSkin) return;
+    if (!isNativeAndroid()) {
+      webSkinFileInputRef.current?.click();
+      return;
+    }
+    setImportingSkin(true);
+    try {
+      const res = await SeromStorage.pickAndImportSkin();
+      if (res.cancelled || !res.skin) return;
+      setInstalledSkin(res.skin);
+      onUpdateSettings({ useImportedSkin: true });
+      playUiTone(settings.soundEffectsEnabled, 'save');
+      notify(
+        t.skins.importedToast(
+          res.skin.name,
+          CONSOLES[res.skin.consoleId]?.shortName ?? res.skin.consoleId.toUpperCase()
+        )
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : t.skins.importErrorFallback;
+      notify(msg, 4200);
+    } finally {
+      setImportingSkin(false);
+    }
+  }, [importingSkin, notify, onUpdateSettings, settings.soundEffectsEnabled, t]);
+
+  const handleWebSkinFileSelected = useCallback(
+    async (file: File | undefined) => {
+      if (!file || importingSkin || __SEROM_ANDROID__ || isNativeAndroid()) return;
+      setImportingSkin(true);
+      try {
+        const { skin } = await installWebSkinFromFile(file);
+        setInstalledSkin(skin);
+        onUpdateSettings({ useImportedSkin: true });
+        playUiTone(settings.soundEffectsEnabled, 'save');
+        notify(
+          t.skins.importedToast(
+            skin.name,
+            CONSOLES[skin.consoleId]?.shortName ?? skin.consoleId.toUpperCase()
+          )
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : t.skins.importErrorFallback;
+        notify(msg, 4500);
+      } finally {
+        setImportingSkin(false);
+      }
+    },
+    [importingSkin, notify, onUpdateSettings, settings.soundEffectsEnabled, t]
+  );
+
+  const handleInstallWebCatalogSkin = useCallback(
+    async (downloadUrl: string, fileName: string) => {
+      if (importingSkin || __SEROM_ANDROID__ || isNativeAndroid()) return;
+      setImportingSkin(true);
+      try {
+        const { skin } = await installWebSkinFromRemoteUrl(downloadUrl, fileName);
+        setInstalledSkin(skin);
+        onUpdateSettings({ useImportedSkin: true });
+        playUiTone(settings.soundEffectsEnabled, 'save');
+        notify(
+          t.skins.importedToast(
+            skin.name,
+            CONSOLES[skin.consoleId]?.shortName ?? skin.consoleId.toUpperCase()
+          )
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : t.skins.importErrorFallback;
+        notify(msg, 4500);
+      } finally {
+        setImportingSkin(false);
+      }
+    },
+    [importingSkin, notify, onUpdateSettings, settings.soundEffectsEnabled, t]
+  );
+
+  const handleTestSkinInWebEmulator = useCallback(
+    (skin: InstalledCommunitySkin) => {
+      if (__SEROM_ANDROID__ || isNativeAndroid()) return;
+      setInstalledSkin(skin);
+      onUpdateSettings({ useImportedSkin: true });
+      navigateWebView('emulator');
+      notify(
+        t.skins.webActivatedToast(
+          skin.name,
+          CONSOLES[skin.consoleId]?.shortName ?? skin.consoleId.toUpperCase()
+        ),
+        4800
+      );
+    },
+    [navigateWebView, notify, onUpdateSettings, t]
+  );
+
+  const handleDeleteCommunitySkin = useCallback(async () => {
+    try {
+      if (isNativeAndroid()) {
+        await SeromStorage.deleteInstalledSkin();
+      } else if (!__SEROM_ANDROID__) {
+        await deleteWebInstalledSkin();
+      }
+      setInstalledSkin(null);
+      playUiTone(settings.soundEffectsEnabled, 'tap');
+      notify(t.skins.deletedToast);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : t.skins.importErrorFallback;
+      notify(msg);
+    }
+  }, [notify, settings.soundEffectsEnabled, t]);
+
+  // Au démarrage Android, récupère le dossier ROM lié et lance une synchronisation silencieuse
+  const initialFolderScanDoneRef = useRef(false);
+  useEffect(() => {
+    if (!isNativeAndroid() || !libraryReady || initialFolderScanDoneRef.current) {
+      return;
+    }
+    initialFolderScanDoneRef.current = true;
+    void (async () => {
+      try {
+        const info = await SeromStorage.getLinkedRomFolder();
+        setLinkedFolder(info);
+        if (!info.linked) return;
+        setScanningFolder(true);
+        const scan = await SeromStorage.scanLinkedRomFolder();
+        setLinkedFolder({
+          linked: scan.linked,
+          folderLabel: scan.folderLabel,
+          folderUri: scan.folderUri,
+          writable: scan.writable,
+        });
+        if (!scan.linked) return;
+        const summary = await syncLinkedFolderRoms(scan.imported);
+        const nextCounts = await listSaveStateCountsByRom();
+        setRoms(summary.roms);
+        setSaveStateCounts(nextCounts);
+        fetchCoversInBackground(summary.newlyAdded);
+      } catch {
+        // Scan silencieux : ignorer si le stockage externe est temporairement indisponible
+      } finally {
+        setScanningFolder(false);
+      }
+    })();
+  }, [libraryReady, fetchCoversInBackground]);
+
+  const handlePickLinkedRomFolder = useCallback(async () => {
+    if (!isNativeAndroid()) return;
+    setScanningFolder(true);
+    setImportingLabel(t.romFolder.scanningLabel);
+    try {
+      const res = await SeromStorage.pickLinkedRomFolder();
+      if (res.cancelled) return;
+      setLinkedFolder({
+        linked: res.linked,
+        folderLabel: res.folderLabel,
+        folderUri: res.folderUri,
+        writable: res.writable,
+      });
+      const summary = await syncLinkedFolderRoms(res.imported);
+      const nextCounts = await listSaveStateCountsByRom();
+      setRoms(summary.roms);
+      setSaveStateCounts(nextCounts);
+      playUiTone(settings.soundEffectsEnabled, 'inject');
+      const label = res.folderLabel ?? 'ROMs';
+      if (res.imported.length === 0 && (res.skippedArchivesCount ?? 0) > 0) {
+        notify(
+          t.romFolder.skippedArchivesToast(res.skippedArchivesCount ?? 0),
+          5600
+        );
+      } else {
+        notify(
+          res.imported.length > 0
+            ? t.romFolder.linkedToast(label, res.imported.length)
+            : t.romFolder.linkedEmptyToast(label),
+          3800
+        );
+      }
+      fetchCoversInBackground(summary.newlyAdded);
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : t.romFolder.linkError,
+        4400
+      );
+    } finally {
+      setScanningFolder(false);
+      setImportingLabel(null);
+    }
+  }, [fetchCoversInBackground, notify, settings.soundEffectsEnabled, t]);
+
+  const handleRefreshLinkedRomFolder = useCallback(async () => {
+    if (!isNativeAndroid()) return;
+    setScanningFolder(true);
+    try {
+      const scan = await SeromStorage.scanLinkedRomFolder();
+      setLinkedFolder({
+        linked: scan.linked,
+        folderLabel: scan.folderLabel,
+        folderUri: scan.folderUri,
+        writable: scan.writable,
+      });
+      if (!scan.linked) return;
+      const summary = await syncLinkedFolderRoms(scan.imported);
+      const nextCounts = await listSaveStateCountsByRom();
+      setRoms(summary.roms);
+      setSaveStateCounts(nextCounts);
+      if (summary.addedCount > 0) {
+        playUiTone(settings.soundEffectsEnabled, 'inject');
+        notify(t.romFolder.refreshedAddedToast(summary.addedCount));
+        fetchCoversInBackground(summary.newlyAdded);
+      } else if (summary.removedCount > 0) {
+        notify(t.romFolder.refreshedRemovedToast(summary.removedCount));
+      } else if ((scan.skippedArchivesCount ?? 0) > 0) {
+        notify(
+          t.romFolder.skippedArchivesToast(scan.skippedArchivesCount ?? 0),
+          5600
+        );
+      } else {
+        notify(t.romFolder.refreshedUpToDateToast);
+      }
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : t.romFolder.linkError,
+        4400
+      );
+    } finally {
+      setScanningFolder(false);
+    }
+  }, [fetchCoversInBackground, notify, settings.soundEffectsEnabled, t]);
+
+  const handleUnlinkRomFolder = useCallback(async () => {
+    if (!isNativeAndroid()) return;
+    try {
+      await SeromStorage.unlinkRomFolder();
+      const remaining = await removeLinkedFolderRoms();
+      const nextCounts = await listSaveStateCountsByRom();
+      setLinkedFolder(EMPTY_LINKED_FOLDER);
+      setRoms(remaining);
+      setSaveStateCounts(nextCounts);
+      notify(t.romFolder.unlinkedToast, 3400);
+    } catch (err) {
+      notify(
+        err instanceof Error ? err.message : t.romFolder.linkError,
+        4000
+      );
+    }
+  }, [notify, t]);
 
   const syncUpdatedRom = useCallback((updated: RomMetadata) => {
     setRoms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
@@ -729,7 +1138,65 @@ function AppShell({
     );
   };
 
-  if (!isNativeAndroid() && webView === 'landing' && !activeRom) {
+  /** Charge les 2 jeux Homebrew libres sur la version Web (`serom.app/play`) et lance immédiatement celui choisi. */
+  const handleLaunchWebDemo = useCallback(
+    async (demo: WebDemoGame) => {
+      if (__SEROM_ANDROID__ || isNativeAndroid()) return;
+      setImportingLabel(t.webDemos.loadingDemo(demo.title));
+      try {
+        const toLoad =
+          WEB_DEMO_GAMES.length > 0 ? WEB_DEMO_GAMES : [demo];
+        const fetched = await Promise.all(
+          toLoad.map(async (item) => {
+            const res = await fetch(item.url);
+            if (!res.ok) {
+              throw new Error(`HTTP ${res.status}`);
+            }
+            return { item, romData: await res.arrayBuffer() };
+          })
+        );
+        // Insertion séquentielle (zéro concurrence sur library-index), jeu choisi en dernier pour rester en tête de Récents
+        const ordered = [
+          ...fetched.filter((entry) => entry.item.id !== demo.id),
+          ...fetched.filter((entry) => entry.item.id === demo.id),
+        ];
+        let selectedMeta: RomMetadata | null = null;
+        for (const { item, romData } of ordered) {
+          const result = await addRom({
+            title: item.title,
+            fileName: item.fileName,
+            consoleId: item.consoleId,
+            sizeBytes: romData.byteLength,
+            romData,
+            accentHue: item.accentHue,
+          });
+          if (item.id === demo.id) {
+            selectedMeta = result.meta;
+          }
+        }
+        const [refreshed, nextCounts] = await Promise.all([
+          listRoms(),
+          listSaveStateCountsByRom(),
+        ]);
+        setRoms(refreshed);
+        setSaveStateCounts(nextCounts);
+        if (selectedMeta) {
+          playUiTone(settings.soundEffectsEnabled, 'inject');
+          activeSessionStartRef.current = Date.now();
+          setLaunchSaveState(null);
+          setLaunchSkipAutoResume(false);
+          setActiveRom(selectedMeta);
+        }
+      } catch {
+        notify(t.webDemos.loadError, 4000);
+      } finally {
+        setImportingLabel(null);
+      }
+    },
+    [notify, settings.soundEffectsEnabled, t]
+  );
+
+  if (!__SEROM_ANDROID__ && !isNativeAndroid() && webView === 'landing' && !activeRom) {
     return (
       <WebLandingPage
         colorScheme={settings.colorScheme}
@@ -739,6 +1206,42 @@ function AppShell({
         }
         onChangeLanguage={handleWebLanguageChange}
         onOpenWebEmulator={() => navigateWebView('emulator')}
+        onOpenSkinsHub={() => navigateWebView('skins')}
+        onOpenGuide={(slug) => navigateWebView('guide', slug)}
+      />
+    );
+  }
+
+  if (!__SEROM_ANDROID__ && !isNativeAndroid() && webView === 'guide' && !activeRom) {
+    return (
+      <WebGuidePage
+        slug={guideSlug}
+        colorScheme={settings.colorScheme}
+        language={settings.language}
+        onChangeColorScheme={(scheme) =>
+          onUpdateSettings({ colorScheme: scheme })
+        }
+        onChangeLanguage={handleWebLanguageChange}
+        onNavigateLanding={() => navigateWebView('landing')}
+        onOpenWebEmulator={() => navigateWebView('emulator')}
+        onOpenSkinsHub={() => navigateWebView('skins')}
+        onOpenGuide={(slug) => navigateWebView('guide', slug)}
+      />
+    );
+  }
+
+  if (!__SEROM_ANDROID__ && !isNativeAndroid() && webView === 'skins' && !activeRom) {
+    return (
+      <WebSkinsHubPage
+        colorScheme={settings.colorScheme}
+        language={settings.language}
+        onChangeColorScheme={(scheme) =>
+          onUpdateSettings({ colorScheme: scheme })
+        }
+        onChangeLanguage={handleWebLanguageChange}
+        onNavigateLanding={() => navigateWebView('landing')}
+        onOpenWebEmulator={() => navigateWebView('emulator')}
+        onTestSkinInWebEmulator={handleTestSkinInWebEmulator}
       />
     );
   }
@@ -752,6 +1255,17 @@ function AppShell({
           skipAutoResume={launchSkipAutoResume}
           settings={settings}
           onUpdateSettings={onUpdateSettings}
+          gamepadConfig={gamepadConfig}
+          onUpdateGamepadConfig={onUpdateGamepadConfig}
+          installedSkin={installedSkin}
+          importingSkin={importingSkin}
+          onImportCommunitySkin={handleImportCommunitySkin}
+          onInstallWebCatalogSkin={
+            !__SEROM_ANDROID__ && !isNativeAndroid()
+              ? handleInstallWebCatalogSkin
+              : undefined
+          }
+          onDeleteCommunitySkin={handleDeleteCommunitySkin}
           onRomUpdated={syncUpdatedRom}
           onNotify={notify}
           onExit={() => {
@@ -788,6 +1302,14 @@ function AppShell({
           importingLabel={importingLabel}
           onImportFiles={handleImportFiles}
           onPickNativeRoms={isNativeAndroid() ? handlePickNativeRoms : undefined}
+          linkedFolder={isNativeAndroid() ? linkedFolder : undefined}
+          scanningFolder={scanningFolder}
+          onPickLinkedRomFolder={
+            isNativeAndroid() ? handlePickLinkedRomFolder : undefined
+          }
+          onRefreshLinkedFolder={
+            isNativeAndroid() ? handleRefreshLinkedRomFolder : undefined
+          }
           onLaunchRom={(rom) => {
             playUiTone(settings.soundEffectsEnabled, 'inject');
             activeSessionStartRef.current = Date.now();
@@ -813,7 +1335,14 @@ function AppShell({
             setSettingsOpen(true);
           }}
           onBackToOverview={
-            isNativeAndroid() ? undefined : () => navigateWebView('landing')
+            __SEROM_ANDROID__ || isNativeAndroid()
+              ? undefined
+              : () => navigateWebView('landing')
+          }
+          onLaunchWebDemo={
+            __SEROM_ANDROID__ || isNativeAndroid()
+              ? undefined
+              : handleLaunchWebDemo
           }
         />
       )}
@@ -823,9 +1352,31 @@ function AppShell({
         page={settingsPage}
         onNavigate={setSettingsPage}
         settings={settings}
+        gamepadConfig={gamepadConfig}
+        onUpdateGamepadConfig={onUpdateGamepadConfig}
         roms={roms}
         biosStatus={biosStatus}
         missingCoversCount={roms.filter((r) => !r.coverDataUrl).length}
+        linkedFolder={isNativeAndroid() ? linkedFolder : undefined}
+        scanningFolder={scanningFolder}
+        onPickLinkedRomFolder={
+          isNativeAndroid() ? handlePickLinkedRomFolder : undefined
+        }
+        onRefreshLinkedFolder={
+          isNativeAndroid() ? handleRefreshLinkedRomFolder : undefined
+        }
+        onUnlinkRomFolder={
+          isNativeAndroid() ? handleUnlinkRomFolder : undefined
+        }
+        installedSkin={installedSkin}
+        importingSkin={importingSkin}
+        onImportCommunitySkin={handleImportCommunitySkin}
+        onInstallWebCatalogSkin={
+          !__SEROM_ANDROID__ && !isNativeAndroid()
+            ? handleInstallWebCatalogSkin
+            : undefined
+        }
+        onDeleteCommunitySkin={handleDeleteCommunitySkin}
         onChange={onUpdateSettings}
         onFetchMissingCovers={handleFetchMissingCovers}
         onSavesRestored={handleSavesRestored}
@@ -871,7 +1422,7 @@ function AppShell({
         onNotify={notify}
       />
 
-      {!isNativeAndroid() && (
+      {!__SEROM_ANDROID__ && !isNativeAndroid() && (
         <dialog
           ref={n64DialogRef}
           className="web-android-dialog"
@@ -881,12 +1432,16 @@ function AppShell({
             if (n64DialogRef.current) {
               n64DialogRef.current.returnValue = '';
             }
-            setN64AndroidModalOpen(false);
+            setAndroidOnlyModalConsole(null);
           }}
         >
           <div className="web-android-dialog-head">
             <h1 id="n64-android-dialog-title" className="web-android-dialog-title">
-              {t.webCompanion.n64ModalTitle}
+              {androidOnlyModalConsole === 'psp'
+                ? t.webCompanion.pspModalTitle
+                : androidOnlyModalConsole === 'ps1'
+                  ? t.webCompanion.ps1ModalTitle
+                  : t.webCompanion.n64ModalTitle}
             </h1>
             <form method="dialog">
               <button
@@ -899,7 +1454,13 @@ function AppShell({
               </button>
             </form>
           </div>
-          <p className="web-android-dialog-body">{t.webCompanion.n64ModalBody}</p>
+          <p className="web-android-dialog-body">
+            {androidOnlyModalConsole === 'psp'
+              ? t.webCompanion.pspModalBody
+              : androidOnlyModalConsole === 'ps1'
+                ? t.webCompanion.ps1ModalBody
+                : t.webCompanion.n64ModalBody}
+          </p>
           <div className="web-android-dialog-actions">
             <a
               href={GOOGLE_PLAY_URL}
@@ -924,6 +1485,20 @@ function AppShell({
         </dialog>
       )}
 
+      {!__SEROM_ANDROID__ && !isNativeAndroid() && (
+        <input
+          ref={webSkinFileInputRef}
+          type="file"
+          accept=".seromskin,.deltaskin,.manicskin,.gammaskin,.zip"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            void handleWebSkinFileSelected(file);
+          }}
+        />
+      )}
+
       {toast && (
         <div
           ref={toastRef}
@@ -945,6 +1520,9 @@ export function App() {
     ...DEFAULT_SETTINGS,
     language: readInitialLanguagePref(),
   }));
+  const [gamepadConfig, setGamepadConfig] = useState<GamepadConfig>(
+    DEFAULT_GAMEPAD_CONFIG
+  );
   const [initialRoms, setInitialRoms] = useState<RomMetadata[]>([]);
   const [initialBios, setInitialBios] = useState<BiosStatus>(EMPTY_BIOS_STATUS);
   const [initialCounts, setInitialCounts] = useState<Record<string, number>>({});
@@ -953,17 +1531,24 @@ export function App() {
 
   useEffect(() => {
     void (async () => {
-      const [loadedRoms, loadedSettings, loadedBios, loadedCounts] =
-        await Promise.all([
-          syncRomsSramFlags(),
-          loadSettings(),
-          getBiosStatus(),
-          listSaveStateCountsByRom(),
-        ]);
+      const [
+        loadedRoms,
+        loadedSettings,
+        loadedGamepadConfig,
+        loadedBios,
+        loadedCounts,
+      ] = await Promise.all([
+        syncRomsSramFlags(),
+        loadSettings(),
+        loadGamepadConfig(),
+        getBiosStatus(),
+        listSaveStateCountsByRom(),
+      ]);
       setInitialRoms(loadedRoms);
+      setGamepadConfig(loadedGamepadConfig);
       // Sur Web, l'URL canonique (/ vs /en, /play vs /en/play) fait autorité pour la langue
       const syncedSettings: AppSettings =
-        !isNativeAndroid() && typeof window !== 'undefined'
+        !__SEROM_ANDROID__ && !isNativeAndroid() && typeof window !== 'undefined'
           ? {
               ...loadedSettings,
               language: parseWebRoute(
@@ -998,6 +1583,7 @@ export function App() {
         applyColorSchemeMeta(patch.colorScheme);
       }
       if (
+        !__SEROM_ANDROID__ &&
         !isNativeAndroid() &&
         typeof window !== 'undefined' &&
         (patch.language === 'fr' || patch.language === 'en')
@@ -1006,7 +1592,11 @@ export function App() {
           window.location.pathname,
           window.location.search
         );
-        const targetPath = buildWebRoutePath(currentRoute.view, patch.language);
+        const targetPath = buildWebRoutePath(
+          currentRoute.view,
+          patch.language,
+          currentRoute.guideSlug
+        );
         if (window.location.pathname !== targetPath) {
           window.history.pushState({}, '', targetPath);
         }
@@ -1016,11 +1606,18 @@ export function App() {
     });
   }, []);
 
+  const handleUpdateGamepadConfig = useCallback((next: GamepadConfig) => {
+    setGamepadConfig(next);
+    void saveGamepadConfig(next);
+  }, []);
+
   return (
     <I18nProvider language={settings.language}>
       <AppShell
         settings={settings}
         onUpdateSettings={handleUpdateSettings}
+        gamepadConfig={gamepadConfig}
+        onUpdateGamepadConfig={handleUpdateGamepadConfig}
         initialRoms={initialRoms}
         initialBios={initialBios}
         initialCounts={initialCounts}

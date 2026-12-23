@@ -6,7 +6,10 @@
 
 package com.webspell.serom.plugins
 
+import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Build
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -99,6 +102,57 @@ class SeromSystemPlugin : Plugin() {
                 call.resolve()
             } catch (e: Exception) {
                 call.reject("Impossible de régler le maintien d'écran allumé.", e)
+            }
+        }
+    }
+
+    /**
+     * Pivote nativement l'écran Android en paysage ou portrait même lorsque la rotation
+     * automatique du téléphone est désactivée, puis rend la main au système (`auto`).
+     */
+    @PluginMethod
+    fun setScreenOrientation(call: PluginCall) {
+        val mode = call.getString("mode") ?: "auto"
+        val act = activity
+        if (act == null) {
+            call.resolve(JSObject().put("mode", mode))
+            return
+        }
+
+        act.runOnUiThread {
+            try {
+                act.requestedOrientation = when (mode) {
+                    "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                call.resolve(JSObject().put("mode", mode))
+            } catch (e: Exception) {
+                call.reject("Impossible de modifier l'orientation de l'écran.", e)
+            }
+        }
+    }
+
+    /**
+     * Ouvre directement les réglages Bluetooth d'Android (zéro permission requise)
+     * pour appairer une manette en 1 clic depuis SéROM.
+     */
+    @PluginMethod
+    fun openBluetoothSettings(call: PluginCall) {
+        val act = activity
+        if (act == null) {
+            call.resolve(JSObject().put("opened", false))
+            return
+        }
+        act.runOnUiThread {
+            try {
+                val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                act.startActivity(intent)
+                call.resolve(JSObject().put("opened", true))
+            } catch (_: Throwable) {
+                call.resolve(JSObject().put("opened", false))
             }
         }
     }

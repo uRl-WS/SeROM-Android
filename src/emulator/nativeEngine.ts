@@ -7,8 +7,9 @@
 import { SeromEmulator, SeromStorage } from '../platform/nativeBridge';
 import type {
   AnalogStickId,
-  DsScreenMode,
+  NativeDsLayoutMode,
   OrientationMode,
+  Ps1PadMode,
   RetroButton,
   ScreenFilter,
 } from '../types/serom';
@@ -31,8 +32,9 @@ export class NativeEmulatorEngine implements EmulatorEngine {
   private isFastForwarding = false;
   private isPaused = false;
   private isMuted = false;
+  private lastLaunchWarning: 'libcrypt_missing_sbi' | null = null;
   private fastForwardRatio: 2 | 4 = 2;
-  private pressedButtons = new Set<RetroButton>();
+  private pressedButtons = new Set<string>();
   private lastViewportKey = '';
 
   get active(): boolean {
@@ -64,22 +66,33 @@ export class NativeEmulatorEngine implements EmulatorEngine {
     this.pressedButtons.clear();
     this.lastViewportKey = `${leftPx}:${topPx}:${widthPx}:${heightPx}`;
 
-    await SeromEmulator.launch({
+    this.lastLaunchWarning = null;
+    const res = await SeromEmulator.launch({
       consoleId: options.consoleId,
       romId: options.romId,
       romPath: resolvedPath,
+      fileName: options.fileName,
+      companionFiles: options.companionFiles,
       screenFilter: options.screenFilter ?? 'sharp',
       dsScreenMode: options.dsScreenMode ?? 'both',
       orientation: options.orientation ?? 'portrait',
       n64RenderMode: options.n64RenderMode ?? 'auto',
+      ps1PadMode: options.ps1PadMode ?? 'standard',
       muted: this.isMuted,
       leftPx,
       topPx,
       widthPx,
       heightPx,
     });
+    if (res.missingLibCryptSbi) {
+      this.lastLaunchWarning = 'libcrypt_missing_sbi';
+    }
 
     this.isRunning = true;
+  }
+
+  getLaunchWarning(): 'libcrypt_missing_sbi' | null {
+    return this.lastLaunchWarning;
   }
 
   resize(_width: number, _height: number): void {
@@ -102,11 +115,33 @@ export class NativeEmulatorEngine implements EmulatorEngine {
     );
   }
 
-  setDsScreenLayout(mode: DsScreenMode, orientation: OrientationMode): void {
+  setSubScreenRects(rects: number[]): void {
+    if (!this.isRunning) return;
+    void SeromEmulator.setSubScreenRects({ rects }).catch(() => undefined);
+  }
+
+  setDsScreenLayout(mode: NativeDsLayoutMode, orientation: OrientationMode): void {
     if (!this.isRunning) return;
     void SeromEmulator.setDsScreenLayout({ mode, orientation }).catch(
       () => undefined
     );
+  }
+
+  async setPs1PadMode(mode: Ps1PadMode): Promise<void> {
+    if (!this.isRunning) return;
+    await SeromEmulator.setPs1PadMode({ mode }).catch(() => undefined);
+  }
+
+  async getDiskInfo(): Promise<{ total: number; current: number }> {
+    if (!this.isRunning) return { total: 1, current: 0 };
+    return SeromEmulator.getDiskInfo().catch(() => ({ total: 1, current: 0 }));
+  }
+
+  async changeDisk(index: number): Promise<{ total: number; current: number }> {
+    if (!this.isRunning) {
+      throw new Error('Aucune partie active.');
+    }
+    return SeromEmulator.changeDisk({ index });
   }
 
   setScreenFilter(filter: ScreenFilter): void {
@@ -114,16 +149,22 @@ export class NativeEmulatorEngine implements EmulatorEngine {
     void SeromEmulator.setScreenFilter({ filter }).catch(() => undefined);
   }
 
-  pressDown(button: RetroButton): void {
-    if (!this.isRunning || this.pressedButtons.has(button)) return;
-    this.pressedButtons.add(button);
-    void SeromEmulator.sendButton({ button, pressed: true }).catch(() => undefined);
+  pressDown(button: RetroButton, port = 0): void {
+    const key = `${port}:${button}`;
+    if (!this.isRunning || this.pressedButtons.has(key)) return;
+    this.pressedButtons.add(key);
+    void SeromEmulator.sendButton({ button, pressed: true, port }).catch(
+      () => undefined
+    );
   }
 
-  pressUp(button: RetroButton): void {
-    if (!this.isRunning || !this.pressedButtons.has(button)) return;
-    this.pressedButtons.delete(button);
-    void SeromEmulator.sendButton({ button, pressed: false }).catch(() => undefined);
+  pressUp(button: RetroButton, port = 0): void {
+    const key = `${port}:${button}`;
+    if (!this.isRunning || !this.pressedButtons.has(key)) return;
+    this.pressedButtons.delete(key);
+    void SeromEmulator.sendButton({ button, pressed: false, port }).catch(
+      () => undefined
+    );
   }
 
   releaseAllButtons(): void {
@@ -137,11 +178,13 @@ export class NativeEmulatorEngine implements EmulatorEngine {
     void SeromEmulator.sendTouchPointer({ u, v, pressed }).catch(() => undefined);
   }
 
-  sendAnalog(stick: AnalogStickId, x: number, y: number): void {
+  sendAnalog(stick: AnalogStickId, x: number, y: number, port = 0): void {
     if (!this.isRunning) return;
     const cx = Math.max(-1, Math.min(1, x));
     const cy = Math.max(-1, Math.min(1, y));
-    void SeromEmulator.sendAnalog({ stick, x: cx, y: cy }).catch(() => undefined);
+    void SeromEmulator.sendAnalog({ stick, x: cx, y: cy, port }).catch(
+      () => undefined
+    );
   }
 
   setFastForward(enabled: boolean): boolean {

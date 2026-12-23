@@ -257,7 +257,7 @@ export function buildBackupManifest(options: {
     candidates,
     allStates,
     includeStates,
-    appVersion = '1.1.1',
+    appVersion = '2.0.0',
   } = options;
 
   const candidateById = new Map(candidates.map((c) => [c.romId, c]));

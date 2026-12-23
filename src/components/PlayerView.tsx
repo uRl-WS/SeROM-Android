@@ -20,6 +20,7 @@ import {
   FastForward,
   Grid3x3,
   GripHorizontal,
+  Lock,
   LogOut,
   Menu,
   Play,
@@ -30,8 +31,10 @@ import {
 import { GOOGLE_PLAY_URL } from '../data/links';
 import {
   CONSOLES,
+  LAYOUT_SCHEMA_VERSION,
   computeIdealLayout,
   getShellTheme,
+  normalizeControlLayout,
 } from '../data/shells';
 import {
   createEmulatorEngine,
@@ -43,9 +46,11 @@ import {
   exportBinaryFile,
   isMobileAndroidBrowser,
   isNativeAndroid,
+  resolveNativeFileUrl,
   saveBinaryFile,
   setNativeImmersiveMode,
   setNativeKeepScreenOn,
+  setNativeScreenOrientation,
   subscribeAndroidAppState,
   subscribeAndroidBackButton,
 } from '../platform/nativeBridge';
@@ -81,27 +86,44 @@ import type {
   ControlGroupId,
   DsScreenMode,
   FaceButtonsLayout,
+  GamepadConfig,
+  InstalledCommunitySkin,
   MegaDrivePadMode,
   N64RenderMode,
+  NativeDsLayoutMode,
   OrientationMode,
+  Ps1PadMode,
   RetroButton,
   RomMetadata,
   SaveStateEntry,
   ScreenFilter,
   ShellThemeId,
 } from '../types/serom';
+import {
+  getRetroButtonDisplayName,
+  isGamepadBindingActive,
+  isMultiplayerConsole,
+  resolveConsoleMappings,
+  resolveGamepadPlayerSlots,
+} from '../utils/gamepadMapping';
 import { playUiTone, triggerHaptic } from '../utils/haptics';
 import {
+  ComboLRButton,
   FaceButtonsCluster,
-  ShoulderCluster,
+  ShoulderTriggerCluster,
   SystemCluster,
 } from './ActionButtons';
 import { AnalogStickControl } from './AnalogStickControl';
+import { DeltaSkinOverlay } from './DeltaSkinOverlay';
 import { DPadControl } from './DPadControl';
 import { InGameMenuDialog } from './InGameMenuDialog';
 import { GooglePlayGlyph } from './GooglePlayGlyph';
 import { ModalDialog } from './ModalDialog';
 import { SeromFlaskLoader } from './SeromFlaskLoader';
+import {
+  parseCommunitySkin,
+  type SkinSpecialAction,
+} from '../skins/deltaSkinParser';
 
 interface PlayerViewProps {
   rom: RomMetadata;
@@ -109,6 +131,13 @@ interface PlayerViewProps {
   skipAutoResume?: boolean;
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  gamepadConfig: GamepadConfig;
+  onUpdateGamepadConfig: (next: GamepadConfig) => void;
+  installedSkin?: InstalledCommunitySkin | null;
+  importingSkin?: boolean;
+  onImportCommunitySkin?: () => Promise<void>;
+  onInstallWebCatalogSkin?: (downloadUrl: string, fileName: string) => Promise<void>;
+  onDeleteCommunitySkin?: () => Promise<void>;
   onRomUpdated: (rom: RomMetadata) => void;
   onNotify: (message: string, durationMs?: number) => void;
   onExit: () => void;
@@ -132,7 +161,7 @@ const KEYBOARD_MAP: Record<string, RetroButton> = {
   ShiftRight: 'select',
 };
 
-const SCALE_MIN = 0.72;
+const SCALE_MIN = 0.52;
 const SCALE_MAX = 1.36;
 const SCREEN_ZOOM_MIN = 68;
 const SCREEN_ZOOM_MAX = 100;
@@ -162,12 +191,32 @@ function getCurrentViewport(): {
   return { width, height, autoOrientation };
 }
 
+function hasAnyConnectedGamepad(): boolean {
+  if (typeof navigator === 'undefined' || !navigator.getGamepads) return false;
+  try {
+    const pads = navigator.getGamepads();
+    for (const p of pads) {
+      if (p && p.connected) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function PlayerView({
   rom,
   initialSaveState = null,
   skipAutoResume = false,
   settings,
   onUpdateSettings,
+  gamepadConfig,
+  onUpdateGamepadConfig,
+  installedSkin = null,
+  importingSkin = false,
+  onImportCommunitySkin,
+  onInstallWebCatalogSkin,
+  onDeleteCommunitySkin,
   onRomUpdated,
   onNotify,
   onExit,
@@ -220,6 +269,13 @@ export function PlayerView({
   const [n64RenderMode, setN64RenderMode] = useState<N64RenderMode>(
     rom.n64RenderMode ?? 'auto'
   );
+  const [ps1PadMode, setPs1PadMode] = useState<Ps1PadMode>(
+    rom.ps1PadMode ?? 'standard'
+  );
+  const [diskInfo, setDiskInfo] = useState<{ total: number; current: number }>({
+    total: 1,
+    current: 0,
+  });
   const [status, setStatus] = useState<'loading' | 'running' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [fastForward, setFastForward] = useState(false);
@@ -252,10 +308,115 @@ export function PlayerView({
   const [movingEditPanel, setMovingEditPanel] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<ControlGroupId>('dpad');
   const [draggingGroup, setDraggingGroup] = useState<ControlGroupId | null>(null);
+  const [snapGuides, setSnapGuides] = useState<{
+    x: number | null;
+    mirrorX: number | null;
+    y: number | null;
+  }>({ x: null, mirrorX: null, y: null });
   const [saveStates, setSaveStates] = useState<SaveStateEntry[]>([]);
   const [activeCheatsCount, setActiveCheatsCount] = useState(0);
-  const [touchHiddenByGamepad, setTouchHiddenByGamepad] = useState(false);
+  const [touchHiddenByGamepad, setTouchHiddenByGamepad] = useState(
+    () => settings.hideTouchOnGamepad && hasAnyConnectedGamepad()
+  );
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [heldButtonsList, setHeldButtonsList] = useState<RetroButton[]>([]);
+
+  const [webSkinHoleRect, setWebSkinHoleRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [webSkinSubRects, setWebSkinSubRects] = useState<number[]>([]);
+
+  const parsedCommunitySkin = useMemo(() => {
+    if (!installedSkin || installedSkin.consoleId !== rom.consoleId) {
+      return null;
+    }
+    return parseCommunitySkin(
+      installedSkin,
+      isNativePlayer ? resolveNativeFileUrl : (url) => url
+    );
+  }, [isNativePlayer, installedSkin, rom.consoleId]);
+
+  const activeSkinRep = useMemo(() => {
+    if (
+      !parsedCommunitySkin ||
+      settings.useImportedSkin === false ||
+      editMode ||
+      touchHiddenByGamepad
+    ) {
+      return null;
+    }
+    return orientation === 'landscape'
+      ? parsedCommunitySkin.landscape
+      : parsedCommunitySkin.portrait;
+  }, [
+    parsedCommunitySkin,
+    settings.useImportedSkin,
+    editMode,
+    touchHiddenByGamepad,
+    orientation,
+  ]);
+
+  const isCommunitySkinActive = Boolean(activeSkinRep);
+
+  const effectiveNativeDsMode: NativeDsLayoutMode =
+    isDs && activeSkinRep ? activeSkinRep.dsLayoutMode : dsScreenMode;
+
+  const skinOrientationHintShownRef = useRef(false);
+  useEffect(() => {
+    if (skinOrientationHintShownRef.current) return;
+    if (
+      !parsedCommunitySkin ||
+      settings.useImportedSkin === false ||
+      status !== 'running' ||
+      touchHiddenByGamepad
+    ) {
+      return;
+    }
+    if (
+      orientation === 'portrait' &&
+      !parsedCommunitySkin.portrait &&
+      parsedCommunitySkin.landscape
+    ) {
+      skinOrientationHintShownRef.current = true;
+      onNotify(
+        t.skins.landscapeOnlyHintToast(parsedCommunitySkin.meta.name),
+        3200
+      );
+    } else if (
+      orientation === 'landscape' &&
+      !parsedCommunitySkin.landscape &&
+      parsedCommunitySkin.portrait
+    ) {
+      skinOrientationHintShownRef.current = true;
+      onNotify(
+        t.skins.portraitOnlyHintToast(parsedCommunitySkin.meta.name),
+        3200
+      );
+    }
+  }, [
+    parsedCommunitySkin,
+    settings.useImportedSkin,
+    status,
+    touchHiddenByGamepad,
+    orientation,
+    onNotify,
+    t,
+  ]);
+
+  const port0SourcesRef = useRef<
+    Record<'touch' | 'combo' | 'hold' | 'keyboard' | 'pad0', Set<RetroButton>>
+  >({
+    touch: new Set(),
+    combo: new Set(),
+    hold: new Set(),
+    keyboard: new Set(),
+    pad0: new Set(),
+  });
+  const sentPort0Ref = useRef<Set<RetroButton>>(new Set());
+  const sentPort1Ref = useRef<Set<RetroButton>>(new Set());
 
   const [layout, setLayout] = useState<ConsoleControlLayout>(() =>
     computeIdealLayout(
@@ -273,22 +434,57 @@ export function PlayerView({
         : 'md-3'
       : spec.faceLayout;
 
+  const hasLeftStick =
+    rom.consoleId === 'n64' ||
+    rom.consoleId === 'psp' ||
+    (rom.consoleId === 'ps1' && ps1PadMode === 'analog');
+  const hasRightStick = rom.consoleId === 'ps1' && ps1PadMode === 'analog';
+  const hasComboLR = Boolean(spec.hasShoulders && layout.showComboLR);
+
+  const visibleGroups = useMemo<ControlGroupId[]>(() => {
+    const list: ControlGroupId[] = ['dpad', 'ab', 'system'];
+    if (spec.hasShoulders) {
+      list.push('shoulderLeft', 'shoulderRight');
+    }
+    if (hasComboLR) list.push('comboLR');
+    if (hasLeftStick) list.push('stickLeft');
+    if (hasRightStick) list.push('stickRight');
+    return list;
+  }, [spec.hasShoulders, hasComboLR, hasLeftStick, hasRightStick]);
+
+  useEffect(() => {
+    if (!visibleGroups.includes(selectedGroup)) {
+      setSelectedGroup('dpad');
+    }
+  }, [visibleGroups, selectedGroup]);
+
   const groupLabels: Record<ControlGroupId, string> = {
-    dpad:
-      rom.consoleId === 'n64' ? t.player.groupAnalogStick : t.player.groupDpad,
+    dpad: t.player.groupDpad,
     ab:
       activeFaceLayout === 'abxy-diamond'
         ? t.player.groupAbxy
-        : activeFaceLayout === 'md-3'
-          ? t.player.groupMd3
-          : activeFaceLayout === 'md-6'
-            ? t.player.groupMd6
-            : activeFaceLayout === 'gg-12'
-              ? t.player.groupGg12
-              : activeFaceLayout === 'n64'
-                ? t.player.groupN64
-                : t.player.groupAb,
-    shoulders: t.player.groupShoulders,
+        : activeFaceLayout === 'ps1-diamond'
+          ? t.player.groupPs1
+          : activeFaceLayout === 'md-3'
+            ? t.player.groupMd3
+            : activeFaceLayout === 'md-6'
+              ? t.player.groupMd6
+              : activeFaceLayout === 'gg-12'
+                ? t.player.groupGg12
+                : activeFaceLayout === 'n64'
+                  ? t.player.groupN64
+                  : t.player.groupAb,
+    shoulderLeft:
+      rom.consoleId === 'ps1'
+        ? t.player.groupShoulderLeftPs1
+        : t.player.groupShoulderLeft,
+    shoulderRight:
+      rom.consoleId === 'ps1'
+        ? t.player.groupShoulderRightPs1
+        : t.player.groupShoulderRight,
+    stickLeft: t.player.groupStickLeft,
+    stickRight: t.player.groupStickRight,
+    comboLR: t.player.groupComboLR,
     system:
       spec.systemLayout === 'start-only' || spec.systemLayout === 'n64-start'
         ? t.player.groupStartMenu
@@ -356,21 +552,20 @@ export function PlayerView({
     return () => observer?.disconnect();
   }, [orientation]);
 
-  // Chargement immédiat de la Forme idéale puis éventuel profil sauvegardé
+  // Chargement immédiat de la Forme idéale puis éventuel profil sauvegardé (avec migration douce)
   useEffect(() => {
     let cancelled = false;
-    setLayout(
-      computeIdealLayout(
-        rom.consoleId,
-        orientation,
-        viewport.width,
-        viewport.height
-      )
+    const ideal = computeIdealLayout(
+      rom.consoleId,
+      orientation,
+      viewport.width,
+      viewport.height
     );
+    setLayout(ideal);
     void (async () => {
       const saved = await getSavedLayout(rom.consoleId, orientation);
       if (cancelled || !saved) return;
-      setLayout(saved);
+      setLayout(normalizeControlLayout(saved, ideal, rom.consoleId));
     })();
     return () => {
       cancelled = true;
@@ -398,11 +593,39 @@ export function PlayerView({
     };
   }, [rom.id]);
 
+  // Synchronisation automatique du mode plein écran manette (au lancement, à la connexion/déconnexion et à la fermeture du menu Pause)
+  const prevMenuOpenRef = useRef(menuOpen);
   useEffect(() => {
     if (!settings.hideTouchOnGamepad) {
       setTouchHiddenByGamepad(false);
+      return;
     }
+    const syncConnected = () => {
+      setTouchHiddenByGamepad(hasAnyConnectedGamepad());
+    };
+    if (hasAnyConnectedGamepad()) {
+      setTouchHiddenByGamepad(true);
+    }
+    window.addEventListener('gamepadconnected', syncConnected);
+    window.addEventListener('gamepaddisconnected', syncConnected);
+    return () => {
+      window.removeEventListener('gamepadconnected', syncConnected);
+      window.removeEventListener('gamepaddisconnected', syncConnected);
+    };
   }, [settings.hideTouchOnGamepad]);
+
+  useEffect(() => {
+    const wasOpen = prevMenuOpenRef.current;
+    prevMenuOpenRef.current = menuOpen;
+    if (
+      wasOpen &&
+      !menuOpen &&
+      settings.hideTouchOnGamepad &&
+      hasAnyConnectedGamepad()
+    ) {
+      setTouchHiddenByGamepad(true);
+    }
+  }, [menuOpen, settings.hideTouchOnGamepad]);
 
   const persistProgress = useCallback(async () => {
     const engine = engineRef.current;
@@ -529,12 +752,14 @@ export function PlayerView({
           fileName: record.fileName,
           romData,
           romPath: record.nativePath,
+          companionFiles: record.companionFiles,
           sramBlob,
           biosFiles,
           megaDrivePadMode,
           n64RenderMode,
+          ps1PadMode,
           screenFilter,
-          dsScreenMode,
+          dsScreenMode: effectiveNativeDsMode,
           orientation,
           initialViewportRect,
           volume: muted ? 0 : settings.volume,
@@ -547,6 +772,17 @@ export function PlayerView({
         }
 
         setStatus('running');
+        if (engine.getLaunchWarning?.() === 'libcrypt_missing_sbi') {
+          onNotify(t.toasts.ps1LibCryptMissingSbi, 7500);
+        }
+        if (record.consoleId === 'ps1' && engine.getDiskInfo) {
+          void engine
+            .getDiskInfo()
+            .then((info) => {
+              if (!cancelled) setDiskInfo(info);
+            })
+            .catch(() => undefined);
+        }
         if (initialSaveState && reloadNonce === 0) {
           try {
             await new Promise<void>((resolve) =>
@@ -642,16 +878,28 @@ export function PlayerView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rom.id, reloadNonce]);
 
+  const clearAllInputSources = useCallback(() => {
+    port0SourcesRef.current.touch.clear();
+    port0SourcesRef.current.combo.clear();
+    port0SourcesRef.current.hold.clear();
+    port0SourcesRef.current.keyboard.clear();
+    port0SourcesRef.current.pad0.clear();
+    sentPort0Ref.current.clear();
+    sentPort1Ref.current.clear();
+    setHeldButtonsList([]);
+  }, []);
+
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine?.active) return;
     if (exitingRef.current || userPaused || menuOpen || editMode || exitConfirmOpen) {
+      clearAllInputSources();
       engine.releaseAllButtons();
       engine.pause();
     } else {
       engine.resume();
     }
-  }, [userPaused, menuOpen, editMode, exitConfirmOpen]);
+  }, [userPaused, menuOpen, editMode, exitConfirmOpen, clearAllInputSources]);
 
   // Transparence WebView + découpe exacte de la coque autour de GLRetroView (Android natif)
   useEffect(() => {
@@ -663,6 +911,17 @@ export function PlayerView({
 
     document.documentElement.classList.add('is-native-playing');
     document.body.classList.add('is-native-playing');
+
+    // Quand un skin communautaire est actif, DeltaSkinOverlay calcule et synchronise le viewport OpenGL exact
+    if (isCommunitySkinActive) {
+      return () => {
+        document.documentElement.classList.remove('is-native-playing');
+        document.body.classList.remove('is-native-playing');
+      };
+    }
+
+    // Réinitialise d'éventuels sous-écrans DS multi-quads quand on revient sur la coque standard
+    engineRef.current?.setSubScreenRects?.([]);
 
     const syncNativeViewport = () => {
       const vp = nativeViewportRef.current;
@@ -724,13 +983,23 @@ export function PlayerView({
       document.documentElement.classList.remove('is-native-playing');
       document.body.classList.remove('is-native-playing');
     };
-  }, [isNativePlayer, status, stageSize, orientation, dsScreenMode, layout.screenRatio]);
+  }, [
+    isNativePlayer,
+    status,
+    stageSize,
+    orientation,
+    dsScreenMode,
+    layout.screenRatio,
+    touchHiddenByGamepad,
+    shellTheme,
+    isCommunitySkinActive,
+  ]);
 
   // Synchronisation dynamique du layout DS et du filtre OpenGL ES sur LibretroDroid
   useEffect(() => {
     if (!isNativePlayer || !isDs || status !== 'running') return;
-    engineRef.current?.setDsScreenLayout?.(dsScreenMode, orientation);
-  }, [isNativePlayer, isDs, status, dsScreenMode, orientation]);
+    engineRef.current?.setDsScreenLayout?.(effectiveNativeDsMode, orientation);
+  }, [isNativePlayer, isDs, status, effectiveNativeDsMode, orientation]);
 
   useEffect(() => {
     if (!isNativePlayer || status !== 'running') return;
@@ -817,18 +1086,61 @@ export function PlayerView({
     };
   }, [isDs, status, dsScreenMode, orientation]);
 
+  const syncPort0Aggregate = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine?.active || userPaused || menuOpen || editMode || exitConfirmOpen) {
+      return;
+    }
+    const sources = port0SourcesRef.current;
+    const next = new Set<RetroButton>();
+    sources.touch.forEach((b) => next.add(b));
+    sources.combo.forEach((b) => next.add(b));
+    sources.hold.forEach((b) => next.add(b));
+    sources.keyboard.forEach((b) => next.add(b));
+    sources.pad0.forEach((b) => next.add(b));
+
+    const prev = sentPort0Ref.current;
+    for (const btn of next) {
+      if (!prev.has(btn)) engine.pressDown(btn, 0);
+    }
+    for (const btn of prev) {
+      if (!next.has(btn)) engine.pressUp(btn, 0);
+    }
+    sentPort0Ref.current = next;
+  }, [userPaused, menuOpen, editMode, exitConfirmOpen]);
+
   const handleButtonChange = useCallback(
     (button: RetroButton, pressed: boolean) => {
-      const engine = engineRef.current;
-      if (!engine?.active || userPaused || menuOpen || editMode || exitConfirmOpen) return;
+      if (userPaused || menuOpen || editMode || exitConfirmOpen) return;
       if (pressed) {
-        engine.pressDown(button);
+        port0SourcesRef.current.touch.add(button);
       } else {
-        engine.pressUp(button);
+        port0SourcesRef.current.touch.delete(button);
       }
+      syncPort0Aggregate();
     },
-    [userPaused, menuOpen, editMode, exitConfirmOpen]
+    [userPaused, menuOpen, editMode, exitConfirmOpen, syncPort0Aggregate]
   );
+
+  const handleComboLRChange = useCallback(
+    (pressed: boolean) => {
+      if (userPaused || menuOpen || editMode || exitConfirmOpen) return;
+      port0SourcesRef.current.combo = pressed
+        ? new Set<RetroButton>(['l', 'r'])
+        : new Set<RetroButton>();
+      syncPort0Aggregate();
+    },
+    [userPaused, menuOpen, editMode, exitConfirmOpen, syncPort0Aggregate]
+  );
+
+  const handleClearHeldButtons = useCallback(() => {
+    if (port0SourcesRef.current.hold.size === 0) return;
+    port0SourcesRef.current.hold.clear();
+    setHeldButtonsList([]);
+    syncPort0Aggregate();
+    triggerHaptic(settings.hapticsEnabled, 8);
+    onNotify(t.controlsAdvanced.holdClearedAllToast, 1800);
+  }, [syncPort0Aggregate, settings.hapticsEnabled, onNotify, t]);
 
   const handleTouchPulse = useCallback(() => {
     triggerHaptic(settings.hapticsEnabled, 9);
@@ -848,6 +1160,30 @@ export function PlayerView({
       handleAnalogChange('left', x, y);
     },
     [handleAnalogChange]
+  );
+
+  const handleRightStickChange = useCallback(
+    (x: number, y: number) => {
+      handleAnalogChange('right', x, y);
+    },
+    [handleAnalogChange]
+  );
+
+  const handleChangePs1PadMode = useCallback(
+    (mode: Ps1PadMode) => {
+      if (mode === ps1PadMode) return;
+      setPs1PadMode(mode);
+      void updateRomMetadata(rom.id, { ps1PadMode: mode });
+      onRomUpdated({ ...rom, ps1PadMode: mode });
+      void engineRef.current?.setPs1PadMode?.(mode);
+      triggerHaptic(settings.hapticsEnabled, 10);
+      onNotify(
+        mode === 'analog'
+          ? t.toasts.ps1PadAnalogEnabled
+          : t.toasts.ps1PadStandardEnabled
+      );
+    },
+    [ps1PadMode, rom, onRomUpdated, settings.hapticsEnabled, onNotify, t]
   );
 
   const handleToggleFastForward = useCallback(() => {
@@ -1027,6 +1363,7 @@ export function PlayerView({
     return () => {
       void setNativeKeepScreenOn(false);
       void setNativeImmersiveMode(false);
+      void setNativeScreenOrientation('auto');
     };
   }, []);
 
@@ -1099,6 +1436,10 @@ export function PlayerView({
     const next: OrientationMode =
       orientation === 'portrait' ? 'landscape' : 'portrait';
     setOrientationOverride(next);
+    if (isNativeAndroid()) {
+      // Pivote physiquement l'écran Android en paysage/portrait même si la rotation auto est désactivée
+      void setNativeScreenOrientation(next);
+    }
     triggerHaptic(settings.hapticsEnabled, 10);
     playUiTone(settings.soundEffectsEnabled, 'fit');
     onNotify(
@@ -1189,7 +1530,8 @@ export function PlayerView({
       const mapped = KEYBOARD_MAP[e.code];
       if (mapped) {
         e.preventDefault();
-        engineRef.current?.pressDown(mapped);
+        port0SourcesRef.current.keyboard.add(mapped);
+        syncPort0Aggregate();
       }
     };
 
@@ -1197,7 +1539,8 @@ export function PlayerView({
       const mapped = KEYBOARD_MAP[e.code];
       if (mapped) {
         e.preventDefault();
-        engineRef.current?.pressUp(mapped);
+        port0SourcesRef.current.keyboard.delete(mapped);
+        syncPort0Aggregate();
       }
     };
 
@@ -1207,89 +1550,391 @@ export function PlayerView({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [menuOpen, editMode, exitConfirmOpen, handleToggleFastForward]);
+  }, [
+    userPaused,
+    menuOpen,
+    editMode,
+    exitConfirmOpen,
+    handleToggleFastForward,
+    syncPort0Aggregate,
+  ]);
 
-  // Support manettes Bluetooth / USB (Gamepad API)
+  const gamepadConfigRef = useRef(gamepadConfig);
+  gamepadConfigRef.current = gamepadConfig;
+  const resolvedConsoleMapRef = useRef(
+    resolveConsoleMappings(rom.consoleId, gamepadConfig)
+  );
+  resolvedConsoleMapRef.current = resolveConsoleMappings(
+    rom.consoleId,
+    gamepadConfig
+  );
+  const toggleFastForwardRef = useRef(handleToggleFastForward);
+  toggleFastForwardRef.current = handleToggleFastForward;
+  const quickSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const notifyRef = useRef(onNotify);
+  notifyRef.current = onNotify;
+  const syncPort0Ref = useRef(syncPort0Aggregate);
+  syncPort0Ref.current = syncPort0Aggregate;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const hapticsRef = useRef(settings.hapticsEnabled);
+  hapticsRef.current = settings.hapticsEnabled;
+  const hideTouchOnGamepadRef = useRef(settings.hideTouchOnGamepad);
+  hideTouchOnGamepadRef.current = settings.hideTouchOnGamepad;
+  const playUiStateRef = useRef({
+    userPaused,
+    menuOpen,
+    editMode,
+    exitConfirmOpen,
+    ps1PadMode,
+  });
+  playUiStateRef.current = {
+    userPaused,
+    menuOpen,
+    editMode,
+    exitConfirmOpen,
+    ps1PadMode,
+  };
+
+  // États persistants de détection de front montant (refs stables : ne jamais réinitialiser à l'ouverture du menu !)
+  const gamepadEdgeRef = useRef({
+    prevMenuDown: false,
+    lastMenuToggleAt: 0,
+    selectStartHoldSince: 0,
+    selectStartConsumed: false,
+    prevFastForwardDown: false,
+    prevQuickSaveDown: false,
+    prevHoldDown: false,
+    holdComboTriggered: false,
+    prevPad0GameButtons: new Set<RetroButton>(),
+    prevAxesByPort: {
+      0: { lx: 0, ly: 0, rx: 0, ry: 0 },
+      1: { lx: 0, ly: 0, rx: 0, ry: 0 },
+    } as Record<0 | 1, { lx: number; ly: number; rx: number; ry: number }>,
+  });
+
+  // Support manettes Bluetooth / USB avancé (remapping par console, raccourcis bonus, zone morte & J1/J2)
   useEffect(() => {
     let rafId = 0;
-    const prevPadState = new Set<RetroButton>();
-    let prevLeftX = 0;
-    let prevLeftY = 0;
-    let prevRightX = 0;
-    let prevRightY = 0;
+
+    const applyDeadzone = (rawX: number, rawY: number, dz: number) => {
+      const mag = Math.hypot(rawX, rawY);
+      if (mag <= dz) return { x: 0, y: 0 };
+      const scaled = Math.min(1, (mag - dz) / Math.max(0.01, 1 - dz));
+      const angle = Math.atan2(rawY, rawX);
+      return {
+        x: Math.max(-1, Math.min(1, Math.cos(angle) * scaled)),
+        y: Math.max(-1, Math.min(1, Math.sin(angle) * scaled)),
+      };
+    };
+
+    const sameBinding = (
+      a: { kind: string; index: number; direction?: number } | null | undefined,
+      b: { kind: string; index: number; direction?: number } | null | undefined
+    ): boolean => {
+      if (!a || !b) return false;
+      return (
+        a.kind === b.kind &&
+        a.index === b.index &&
+        (a.kind !== 'axis' || a.direction === b.direction)
+      );
+    };
 
     const pollGamepad = () => {
-      if (!menuOpen && !editMode && !exitConfirmOpen && engineRef.current?.active) {
-        const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-        const pad = pads.find((p) => p && p.connected);
-        if (pad) {
-          const next = new Set<RetroButton>();
-          const b = pad.buttons;
-          if (b[0]?.pressed) next.add('b');
-          if (b[1]?.pressed) next.add('a');
-          if (b[2]?.pressed) next.add('y');
-          if (b[3]?.pressed) next.add('x');
-          if (b[4]?.pressed) next.add('l');
-          if (b[5]?.pressed) next.add('r');
-          if (b[6]?.pressed) next.add('l2');
-          if (b[7]?.pressed) next.add('r2');
-          if (b[8]?.pressed) next.add('select');
-          if (b[9]?.pressed) next.add('start');
-          if (b[12]?.pressed) next.add('up');
-          if (b[13]?.pressed) next.add('down');
-          if (b[14]?.pressed) next.add('left');
-          if (b[15]?.pressed) next.add('right');
-
-          if (rom.consoleId === 'n64') {
-            const rawLx = pad.axes[0] ?? 0;
-            const rawLy = pad.axes[1] ?? 0;
-            const lx = Math.abs(rawLx) > 0.1 ? rawLx : 0;
-            const ly = Math.abs(rawLy) > 0.1 ? rawLy : 0;
-            if (Math.abs(lx - prevLeftX) > 0.02 || Math.abs(ly - prevLeftY) > 0.02) {
-              prevLeftX = lx;
-              prevLeftY = ly;
-              engineRef.current.sendAnalog?.('left', lx, ly);
-            }
-            const rawRx = pad.axes[2] ?? 0;
-            const rawRy = pad.axes[3] ?? 0;
-            const rx = Math.abs(rawRx) > 0.2 ? rawRx : 0;
-            const ry = Math.abs(rawRy) > 0.2 ? rawRy : 0;
-            if (Math.abs(rx - prevRightX) > 0.05 || Math.abs(ry - prevRightY) > 0.05) {
-              prevRightX = rx;
-              prevRightY = ry;
-              engineRef.current.sendAnalog?.('right', rx, ry);
-            }
-          } else {
-            if ((pad.axes[1] ?? 0) < -0.45) next.add('up');
-            if ((pad.axes[1] ?? 0) > 0.45) next.add('down');
-            if ((pad.axes[0] ?? 0) < -0.45) next.add('left');
-            if ((pad.axes[0] ?? 0) > 0.45) next.add('right');
-          }
-
-          for (const btn of next) {
-            if (!prevPadState.has(btn)) engineRef.current.pressDown(btn);
-          }
-          for (const btn of prevPadState) {
-            if (!next.has(btn)) engineRef.current.pressUp(btn);
-          }
-          if (
-            settings.hideTouchOnGamepad &&
-            (next.size > 0 ||
-              Math.abs(pad.axes[0] ?? 0) > 0.35 ||
-              Math.abs(pad.axes[1] ?? 0) > 0.35)
-          ) {
-            setTouchHiddenByGamepad(true);
-          }
-          prevPadState.clear();
-          next.forEach((btn) => prevPadState.add(btn));
-        }
+      const edge = gamepadEdgeRef.current;
+      const ui = playUiStateRef.current;
+      const rawPads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const connectedPads: Gamepad[] = [];
+      for (const p of rawPads) {
+        if (p && p.connected) connectedPads.push(p);
       }
+
+      if (connectedPads.length > 0 && !ui.editMode && !ui.exitConfirmOpen) {
+        const cfg = gamepadConfigRef.current;
+        const consoleMap = resolvedConsoleMapRef.current;
+        const slotMap = resolveGamepadPlayerSlots(
+          connectedPads,
+          cfg.playerAssignments
+        );
+        const p1Pad = connectedPads.find((p) => slotMap.get(p.index) === 0);
+        const p2Pad = isMultiplayerConsole(rom.consoleId)
+          ? connectedPads.find((p) => slotMap.get(p.index) === 1)
+          : undefined;
+
+        // Raccourci Menu Pause actif même quand le menu est ouvert :
+        // touche dédiée OU secours universel L3 + R3 / SELECT + START maintenus 350 ms
+        const customMenuDown = Boolean(
+          p1Pad && isGamepadBindingActive(p1Pad, cfg.shortcuts.menu)
+        );
+        const l3r3Down = Boolean(
+          p1Pad &&
+            (p1Pad.buttons[10]?.pressed || (p1Pad.buttons[10]?.value ?? 0) > 0.5) &&
+            (p1Pad.buttons[11]?.pressed || (p1Pad.buttons[11]?.value ?? 0) > 0.5)
+        );
+        const selStartDown = Boolean(
+          p1Pad &&
+            (p1Pad.buttons[8]?.pressed || (p1Pad.buttons[8]?.value ?? 0) > 0.5) &&
+            (p1Pad.buttons[9]?.pressed || (p1Pad.buttons[9]?.value ?? 0) > 0.5)
+        );
+        let selStartTriggered = false;
+        if (selStartDown) {
+          const now = Date.now();
+          if (edge.selectStartHoldSince === 0) {
+            edge.selectStartHoldSince = now;
+          } else if (
+            !edge.selectStartConsumed &&
+            now - edge.selectStartHoldSince >= 350
+          ) {
+            edge.selectStartConsumed = true;
+            selStartTriggered = true;
+          }
+        } else {
+          edge.selectStartHoldSince = 0;
+          edge.selectStartConsumed = false;
+        }
+
+        const menuDown = customMenuDown || l3r3Down;
+        if ((menuDown && !edge.prevMenuDown) || selStartTriggered) {
+          const now = Date.now();
+          if (now - edge.lastMenuToggleAt >= 300) {
+            edge.lastMenuToggleAt = now;
+            setMenuOpen((prev) => !prev);
+          }
+        }
+        edge.prevMenuDown = menuDown;
+
+        if (!ui.userPaused && !ui.menuOpen && engineRef.current?.active) {
+          const dz = cfg.deadzone;
+          const axisBtnThreshold = Math.max(0.4, dz + 0.25);
+          const usesAnalogStick =
+            rom.consoleId === 'n64' ||
+            rom.consoleId === 'psp' ||
+            (rom.consoleId === 'ps1' && ui.ps1PadMode === 'analog');
+
+          const activeShortcutBindings = [
+            cfg.shortcuts.menu,
+            cfg.shortcuts.fastForward,
+            cfg.shortcuts.quickSave,
+            cfg.shortcuts.comboLR,
+            cfg.shortcuts.hold,
+          ];
+
+          const processPortPad = (pad: Gamepad | undefined, port: 0 | 1) => {
+            const nextBtns = new Set<RetroButton>();
+            let cAxisX = 0;
+            let cAxisY = 0;
+            let hadInput = false;
+
+            if (pad) {
+              for (const [action, binding] of Object.entries(consoleMap)) {
+                if (!binding) continue;
+                // Sur J1, une touche dédiée à un raccourci système/bonus ne déclenche pas la touche jeu en doublon
+                if (
+                  port === 0 &&
+                  activeShortcutBindings.some((sc) => sameBinding(sc, binding))
+                ) {
+                  continue;
+                }
+                if (isGamepadBindingActive(pad, binding, axisBtnThreshold)) {
+                  hadInput = true;
+                  if (action === 'cUp') cAxisY -= 1;
+                  else if (action === 'cDown') cAxisY += 1;
+                  else if (action === 'cLeft') cAxisX -= 1;
+                  else if (action === 'cRight') cAxisX += 1;
+                  else nextBtns.add(action as RetroButton);
+                }
+              }
+
+              // Raccourcis bonus sur J1 uniquement
+              if (port === 0) {
+                const ffDown = isGamepadBindingActive(
+                  pad,
+                  cfg.shortcuts.fastForward
+                );
+                if (ffDown && !edge.prevFastForwardDown) {
+                  toggleFastForwardRef.current();
+                }
+                edge.prevFastForwardDown = ffDown;
+
+                const saveDown = isGamepadBindingActive(
+                  pad,
+                  cfg.shortcuts.quickSave
+                );
+                if (saveDown && !edge.prevQuickSaveDown) {
+                  void quickSaveRef.current?.();
+                }
+                edge.prevQuickSaveDown = saveDown;
+
+                if (isGamepadBindingActive(pad, cfg.shortcuts.comboLR)) {
+                  nextBtns.add('l');
+                  nextBtns.add('r');
+                  hadInput = true;
+                }
+
+                // Touche Maintien (Hold) : Hold + touche => verrouille/déverrouille ; Hold seul => libère tout
+                const holdDown = isGamepadBindingActive(pad, cfg.shortcuts.hold);
+                if (holdDown) {
+                  hadInput = true;
+                  for (const b of nextBtns) {
+                    if (!edge.prevPad0GameButtons.has(b)) {
+                      edge.holdComboTriggered = true;
+                      const holdSet = port0SourcesRef.current.hold;
+                      const label = getRetroButtonDisplayName(rom.consoleId, b);
+                      if (holdSet.has(b)) {
+                        holdSet.delete(b);
+                        notifyRef.current(
+                          tRef.current.controlsAdvanced.holdReleasedToast(label),
+                          1700
+                        );
+                      } else {
+                        holdSet.add(b);
+                        notifyRef.current(
+                          tRef.current.controlsAdvanced.holdLockedToast(label),
+                          1700
+                        );
+                      }
+                      triggerHaptic(hapticsRef.current, 8);
+                      setHeldButtonsList(Array.from(holdSet));
+                    }
+                  }
+                } else {
+                  if (
+                    edge.prevHoldDown &&
+                    !edge.holdComboTriggered &&
+                    port0SourcesRef.current.hold.size > 0
+                  ) {
+                    port0SourcesRef.current.hold.clear();
+                    setHeldButtonsList([]);
+                    triggerHaptic(hapticsRef.current, 8);
+                    notifyRef.current(
+                      tRef.current.controlsAdvanced.holdClearedAllToast,
+                      1700
+                    );
+                  }
+                  if (edge.prevHoldDown) {
+                    edge.holdComboTriggered = false;
+                  }
+                  // Rappuyer normalement sur une touche maintenue la libère naturellement
+                  if (port0SourcesRef.current.hold.size > 0) {
+                    let changedHold = false;
+                    for (const b of nextBtns) {
+                      if (
+                        !edge.prevPad0GameButtons.has(b) &&
+                        port0SourcesRef.current.hold.has(b)
+                      ) {
+                        port0SourcesRef.current.hold.delete(b);
+                        changedHold = true;
+                      }
+                    }
+                    if (changedHold) {
+                      setHeldButtonsList(
+                        Array.from(port0SourcesRef.current.hold)
+                      );
+                    }
+                  }
+                }
+                edge.prevHoldDown = holdDown;
+                edge.prevPad0GameButtons = new Set(nextBtns);
+              }
+
+              // Sticks analogiques (ou croix virtuelle sur consoles 8/16 bits)
+              const rawLx = pad.axes[0] ?? 0;
+              const rawLy = pad.axes[1] ?? 0;
+              const prevAx = edge.prevAxesByPort[port];
+
+              if (usesAnalogStick) {
+                const leftStick = applyDeadzone(rawLx, rawLy, dz);
+                if (leftStick.x !== 0 || leftStick.y !== 0) hadInput = true;
+                if (
+                  Math.abs(leftStick.x - prevAx.lx) > 0.018 ||
+                  Math.abs(leftStick.y - prevAx.ly) > 0.018
+                ) {
+                  prevAx.lx = leftStick.x;
+                  prevAx.ly = leftStick.y;
+                  engineRef.current?.sendAnalog?.(
+                    'left',
+                    leftStick.x,
+                    leftStick.y,
+                    port
+                  );
+                }
+
+                let rx = 0;
+                let ry = 0;
+                if (rom.consoleId === 'n64') {
+                  rx = Math.max(-1, Math.min(1, cAxisX));
+                  ry = Math.max(-1, Math.min(1, cAxisY));
+                } else {
+                  const rightStick = applyDeadzone(
+                    pad.axes[2] ?? 0,
+                    pad.axes[3] ?? 0,
+                    dz
+                  );
+                  rx = rightStick.x;
+                  ry = rightStick.y;
+                }
+                if (rx !== 0 || ry !== 0) hadInput = true;
+                if (
+                  Math.abs(rx - prevAx.rx) > 0.025 ||
+                  Math.abs(ry - prevAx.ry) > 0.025
+                ) {
+                  prevAx.rx = rx;
+                  prevAx.ry = ry;
+                  engineRef.current?.sendAnalog?.('right', rx, ry, port);
+                }
+              } else {
+                if (rawLy < -axisBtnThreshold) nextBtns.add('up');
+                if (rawLy > axisBtnThreshold) nextBtns.add('down');
+                if (rawLx < -axisBtnThreshold) nextBtns.add('left');
+                if (rawLx > axisBtnThreshold) nextBtns.add('right');
+                if (
+                  Math.abs(rawLx) > axisBtnThreshold ||
+                  Math.abs(rawLy) > axisBtnThreshold
+                ) {
+                  hadInput = true;
+                }
+              }
+            } else if (port === 0) {
+              edge.prevFastForwardDown = false;
+              edge.prevQuickSaveDown = false;
+              edge.prevHoldDown = false;
+              edge.holdComboTriggered = false;
+              edge.prevPad0GameButtons = new Set();
+            }
+
+            if (port === 0) {
+              port0SourcesRef.current.pad0 = nextBtns;
+              syncPort0Ref.current();
+              if (hideTouchOnGamepadRef.current && hadInput) {
+                setTouchHiddenByGamepad(true);
+              }
+            } else {
+              const prevP1 = sentPort1Ref.current;
+              for (const b of nextBtns) {
+                if (!prevP1.has(b)) engineRef.current?.pressDown(b, 1);
+              }
+              for (const b of prevP1) {
+                if (!nextBtns.has(b)) engineRef.current?.pressUp(b, 1);
+              }
+              sentPort1Ref.current = nextBtns;
+            }
+          };
+
+          processPortPad(p1Pad, 0);
+          if (isMultiplayerConsole(rom.consoleId)) {
+            processPortPad(p2Pad, 1);
+          }
+        }
+      } else {
+        edge.prevMenuDown = false;
+      }
+
       rafId = requestAnimationFrame(pollGamepad);
     };
 
     rafId = requestAnimationFrame(pollGamepad);
     return () => cancelAnimationFrame(rafId);
-  }, [menuOpen, editMode, exitConfirmOpen, rom.consoleId, settings.hideTouchOnGamepad]);
+  }, [rom.consoleId]);
 
   const handleApplyIdealFit = useCallback(() => {
     const ideal = computeIdealLayout(
@@ -1322,33 +1967,131 @@ export function PlayerView({
     e.preventDefault();
     e.stopPropagation();
     setSelectedGroup(groupId);
-    setDraggingGroup(groupId);
 
     const deck = deckRef.current;
     if (!deck) return;
     const deckRect = deck.getBoundingClientRect();
+    if (deckRect.width <= 0 || deckRect.height <= 0) return;
+
     const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignorer si la capture de pointeur échoue sur certains navigateurs
+    }
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const origin = getEffectiveGroupTransform(groupId);
+    const originX = origin.x;
+    const originY = origin.y;
+
+    // Candidats d'aimantation : axes des autres contrôles visibles, symétrie gauche/droite et centre 50 %
+    const xCandidates: Array<{ value: number; mirrorOf?: number }> = [
+      { value: 50 },
+    ];
+    const yCandidates: number[] = [50];
+    for (const otherId of visibleGroups) {
+      if (otherId === groupId) continue;
+      const other = getEffectiveGroupTransform(otherId);
+      xCandidates.push({ value: other.x });
+      if (Math.abs(other.x - 50) > 4) {
+        xCandidates.push({
+          value: Math.round((100 - other.x) * 10) / 10,
+          mirrorOf: other.x,
+        });
+      }
+      yCandidates.push(other.y);
+    }
+
+    const DRAG_THRESHOLD_PX = 8;
+    const SNAP_THRESHOLD_PCT = 2.5;
+    let hasDragged = false;
+    let lastGuideX: number | null = null;
+    let lastGuideY: number | null = null;
 
     const move = (ev: PointerEvent) => {
-      const rawX = ((ev.clientX - deckRect.left) / deckRect.width) * 100;
-      const rawY = ((ev.clientY - deckRect.top) / deckRect.height) * 100;
-      const clampedX = Math.max(8, Math.min(92, rawX));
-      const clampedY = Math.max(8, Math.min(92, rawY));
-      const snappedX = settings.snapLayoutToGrid
-        ? Math.round(clampedX / 2) * 2
-        : Math.round(clampedX * 10) / 10;
-      const snappedY = settings.snapLayoutToGrid
-        ? Math.round(clampedY / 2) * 2
-        : Math.round(clampedY * 10) / 10;
+      const dxPx = ev.clientX - startClientX;
+      const dyPx = ev.clientY - startClientY;
+      if (!hasDragged) {
+        if (Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD_PX) {
+          return;
+        }
+        hasDragged = true;
+        setDraggingGroup(groupId);
+      }
+
+      const rawX = originX + (dxPx / deckRect.width) * 100;
+      const rawY = originY + (dyPx / deckRect.height) * 100;
+      const clampedX = Math.max(6, Math.min(94, rawX));
+      const clampedY = Math.max(6, Math.min(94, rawY));
+
+      let nextX: number;
+      let nextY: number;
+
+      if (settings.snapLayoutToGrid) {
+        let bestCandX: { value: number; mirrorOf?: number } | null = null;
+        let bestDistX = SNAP_THRESHOLD_PCT + 0.001;
+        for (const cand of xCandidates) {
+          const dist = Math.abs(clampedX - cand.value);
+          if (dist < bestDistX) {
+            bestDistX = dist;
+            bestCandX = cand;
+          }
+        }
+
+        let bestGuideY: number | null = null;
+        let bestDistY = SNAP_THRESHOLD_PCT + 0.001;
+        for (const candY of yCandidates) {
+          const dist = Math.abs(clampedY - candY);
+          if (dist < bestDistY) {
+            bestDistY = dist;
+            bestGuideY = candY;
+          }
+        }
+
+        nextX = bestCandX
+          ? Math.round(bestCandX.value * 10) / 10
+          : Math.round(clampedX / 4) * 4;
+        nextY = bestGuideY !== null
+          ? Math.round(bestGuideY * 10) / 10
+          : Math.round(clampedY / 4) * 4;
+
+        const nextGuideX = bestCandX ? nextX : null;
+        const nextMirrorX = bestCandX?.mirrorOf ?? null;
+        const nextGuideY = bestGuideY !== null ? nextY : null;
+
+        if (
+          (nextGuideX !== null && nextGuideX !== lastGuideX) ||
+          (nextGuideY !== null && nextGuideY !== lastGuideY)
+        ) {
+          triggerHaptic(settings.hapticsEnabled, 7);
+        }
+        lastGuideX = nextGuideX;
+        lastGuideY = nextGuideY;
+        setSnapGuides({
+          x: nextGuideX,
+          mirrorX: nextMirrorX,
+          y: nextGuideY,
+        });
+      } else {
+        nextX = Math.round(clampedX * 10) / 10;
+        nextY = Math.round(clampedY * 10) / 10;
+        if (lastGuideX !== null || lastGuideY !== null) {
+          lastGuideX = null;
+          lastGuideY = null;
+          setSnapGuides({ x: null, mirrorX: null, y: null });
+        }
+      }
+
       setLayout((prev) => ({
         ...prev,
         groups: {
           ...prev.groups,
           [groupId]: {
             ...prev.groups[groupId],
-            x: snappedX,
-            y: snappedY,
+            x: nextX,
+            y: nextY,
           },
         },
       }));
@@ -1356,6 +2099,7 @@ export function PlayerView({
 
     const up = () => {
       setDraggingGroup(null);
+      setSnapGuides({ x: null, mirrorX: null, y: null });
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
@@ -1406,7 +2150,10 @@ export function PlayerView({
   };
 
   const finishEditMode = async () => {
-    await saveCustomLayout(rom.consoleId, orientation, layout);
+    await saveCustomLayout(rom.consoleId, orientation, {
+      ...layout,
+      schemaVersion: LAYOUT_SCHEMA_VERSION,
+    });
     setEditMode(false);
     setEditPanelPos(null);
     playUiTone(settings.soundEffectsEnabled, 'save');
@@ -1476,7 +2223,9 @@ export function PlayerView({
     ]
   );
 
-  const handleLoadSaveState = async (entry: SaveStateEntry): Promise<boolean> => {
+  quickSaveRef.current = handleCreateSaveState;
+
+  const handleLoadSaveState = useCallback(async (entry: SaveStateEntry): Promise<boolean> => {
     const engine = engineRef.current;
     if (!engine?.active) return false;
     try {
@@ -1493,7 +2242,139 @@ export function PlayerView({
       onNotify(t.toasts.stateLoadFailed);
       return false;
     }
-  };
+  }, [rom.id, settings.soundEffectsEnabled, onNotify, t]);
+
+  const handleSkinViewportRectChange = useCallback(
+    (rect: { left: number; top: number; width: number; height: number }) => {
+      if (rect.width < 32 || rect.height < 32) return;
+      if (!isNativePlayer) {
+        setWebSkinHoleRect((prev) => {
+          if (
+            prev &&
+            Math.abs(prev.left - rect.left) < 0.5 &&
+            Math.abs(prev.top - rect.top) < 0.5 &&
+            Math.abs(prev.width - rect.width) < 0.5 &&
+            Math.abs(prev.height - rect.height) < 0.5
+          ) {
+            return prev;
+          }
+          return rect;
+        });
+        return;
+      }
+      if (status !== 'running') return;
+      engineRef.current?.setViewportRect?.({
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        devicePixelRatio: window.devicePixelRatio || 1,
+      });
+    },
+    [isNativePlayer, status]
+  );
+
+  const handleSkinSubScreenRectsChange = useCallback(
+    (rects: number[]) => {
+      if (!isNativePlayer) {
+        setWebSkinSubRects((prev) =>
+          prev.length === rects.length &&
+          prev.every((v, idx) => Math.abs(v - rects[idx]) < 0.002)
+            ? prev
+            : rects
+        );
+        return;
+      }
+      if (status !== 'running') return;
+      engineRef.current?.setSubScreenRects?.(rects);
+    },
+    [isNativePlayer, status]
+  );
+
+  const handleSkinDsTouch = useCallback(
+    (u: number, v: number, pressed: boolean) => {
+      if (!isDs) return;
+      if (engineRef.current?.sendTouchPointer) {
+        engineRef.current.sendTouchPointer(u, v, pressed);
+        return;
+      }
+      // Fallback WebAssembly melonDS : synthétise les coordonnées souris sur canvasRef (moitié basse v ∈ [0.5, 1])
+      const srcCanvas = canvasRef.current;
+      if (!srcCanvas || srcCanvas.width <= 0 || srcCanvas.height <= 0) return;
+      const srcRect = srcCanvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const clientX = srcRect.left + (Math.max(0, Math.min(1, u)) * srcCanvas.width) / dpr;
+      const clientY =
+        srcRect.top + ((0.5 + Math.max(0, Math.min(1, v)) * 0.5) * srcCanvas.height) / dpr;
+      const evType = pressed ? 'mousedown' : 'mouseup';
+      srcCanvas.dispatchEvent(
+        new MouseEvent(pressed ? 'mousemove' : evType, {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          button: 0,
+          buttons: pressed ? 1 : 0,
+          clientX,
+          clientY,
+        })
+      );
+      if (pressed) {
+        srcCanvas.dispatchEvent(
+          new MouseEvent('mousedown', {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            button: 0,
+            buttons: 1,
+            clientX,
+            clientY,
+          })
+        );
+      }
+    },
+    [isDs]
+  );
+
+  const handleSkinSpecialAction = useCallback(
+    (action: SkinSpecialAction) => {
+      if (action === 'menu') {
+        setMenuOpen(true);
+        return;
+      }
+      if (action === 'fastForward' || action === 'toggleFastForward') {
+        handleToggleFastForward();
+        return;
+      }
+      if (action === 'quickSave') {
+        void handleCreateSaveState(t.skins.quickSaveLabel);
+        return;
+      }
+      if (action === 'quickLoad') {
+        const latest =
+          saveStates.find((s) => !s.isAuto) ?? saveStates[0] ?? null;
+        if (!latest) {
+          onNotify(t.skins.quickLoadEmptyToast, 2200);
+          return;
+        }
+        void handleLoadSaveState(latest);
+        return;
+      }
+      if (action === 'toggleAnalog' && rom.consoleId === 'ps1') {
+        handleChangePs1PadMode(ps1PadMode === 'analog' ? 'standard' : 'analog');
+      }
+    },
+    [
+      handleToggleFastForward,
+      handleCreateSaveState,
+      handleLoadSaveState,
+      handleChangePs1PadMode,
+      ps1PadMode,
+      rom.consoleId,
+      saveStates,
+      onNotify,
+      t,
+    ]
+  );
 
   const handleDeleteSaveState = async (id: string) => {
     await deleteSaveState(id);
@@ -1543,6 +2424,9 @@ export function PlayerView({
 
   const handleChangeShell = (themeId: ShellThemeId) => {
     setShellTheme(themeId);
+    if (settings.useImportedSkin !== false) {
+      onUpdateSettings({ useImportedSkin: false });
+    }
     void savePreferredShell(rom.id, themeId);
     onRomUpdated({ ...rom, preferredShell: themeId });
   };
@@ -1827,6 +2711,32 @@ export function PlayerView({
       return { paneW, paneH, totalW: paneW, totalH: paneH };
     }
 
+    // PSP : écran 16:9 natif (480×272), maximisé bord à bord en paysage avec ailes Horizon 16:9
+    if (rom.consoleId === 'psp') {
+      const aspect = isPortrait ? spec.aspectRatio : spec.landscapeAspectRatio;
+      const padX = isCleanCanvasMode ? 4 : isPortrait ? 12 : 10;
+      const padY = isCleanCanvasMode ? 4 : isPortrait ? 20 : 10;
+
+      const availW = isPortrait
+        ? Math.max(180, sw - padX)
+        : Math.max(220, sw * (isCleanCanvasMode ? 0.96 : 0.62) - padX);
+      const availH = isPortrait
+        ? Math.max(
+            130,
+            Math.min(
+              sh * (isCleanCanvasMode ? 0.5 : 0.36),
+              sh - (isCleanCanvasMode ? 240 : 340)
+            ) - padY
+          )
+        : Math.max(150, sh * (isCleanCanvasMode ? 0.96 : 0.84) - padY);
+
+      const baseW = Math.min(availW, availH * aspect);
+      const baseH = baseW / aspect;
+      const paneW = Math.max(140, Math.round(baseW * zoomFactor));
+      const paneH = Math.max(80, Math.round(baseH * zoomFactor));
+      return { paneW, paneH, totalW: paneW, totalH: paneH };
+    }
+
     // Toutes les autres consoles (GB, GBC, GBA, NES, SNES, Mega Drive, Game Gear)
     const aspect = isPortrait ? spec.aspectRatio : spec.landscapeAspectRatio;
     const padX = isCleanCanvasMode ? 4 : isPortrait ? 18 : 14;
@@ -1865,8 +2775,13 @@ export function PlayerView({
     const t = layout.groups[groupId];
     // En DS horizontal écran unique (Haut/Bas), si les contrôles sont encore sur
     // le preset côte à côte (L/R en bas), on les replace proprement sur les flancs
-    if (isDsLandscapeSingle && layout.groups.shoulders.y > 50) {
-      if (groupId === 'shoulders') return { ...t, y: 11 };
+    if (
+      isDsLandscapeSingle &&
+      layout.groups.shoulderLeft.y > 50 &&
+      layout.groups.shoulderRight.y > 50
+    ) {
+      if (groupId === 'shoulderLeft') return { ...t, x: 11.5, y: 11 };
+      if (groupId === 'shoulderRight') return { ...t, x: 88.5, y: 11 };
       if (groupId === 'dpad') return { ...t, y: 56 };
       if (groupId === 'ab') return { ...t, y: 56 };
       if (groupId === 'system') return { ...t, y: 91 };
@@ -1944,7 +2859,11 @@ export function PlayerView({
   const isNativePlayingNow = isNativePlayer && status === 'running';
 
   return (
-    <div className={`player-viewport ${isNativePlayingNow ? 'is-native-playing' : ''}`}>
+    <div
+      className={`player-viewport ${isNativePlayingNow ? 'is-native-playing' : ''} ${
+        orientation === 'landscape' ? 'is-landscape-mode' : ''
+      } ${isCommunitySkinActive ? 'is-community-skin-active' : ''}`}
+    >
       {/* Canvas source WebGL caché pour melonDS WebAssembly (non utilisé sur Android natif) */}
       {isDs && !isNativePlayer && (
         <canvas
@@ -1960,8 +2879,14 @@ export function PlayerView({
         className={`console-chassis console-model-${rom.consoleId} ${activeTheme.cssClass} ${
           isPortrait ? 'is-portrait' : 'is-landscape'
         } ${isDsLandscapeBoth ? 'is-ds-side-by-side' : ''} ${
+          rom.consoleId === 'ps1' && ps1PadMode === 'analog'
+            ? 'is-ps1-analog'
+            : ''
+        } ${
           isNativePlayingNow ? 'is-native-playing' : ''
-        } ${touchHiddenByGamepad && !editMode ? 'is-gamepad-hidden' : ''}`}
+        } ${isCommunitySkinActive ? 'is-community-skin-active' : ''} ${
+          touchHiddenByGamepad && !editMode ? 'is-gamepad-hidden' : ''
+        }`}
         style={
           {
             '--ds-screen-width': `${screenMetrics.paneW}px`,
@@ -2003,6 +2928,26 @@ export function PlayerView({
           >
             <Play size={12} fill="currentColor" />
             <span>{t.player.pausedBadge}</span>
+          </button>
+        )}
+
+        {/* Indicateur flottant discret lorsque des touches sont verrouillées par Maintien (Hold) */}
+        {heldButtonsList.length > 0 && !editMode && !menuOpen && (
+          <button
+            type="button"
+            className="floating-hold-badge"
+            onClick={handleClearHeldButtons}
+            aria-label={t.controlsAdvanced.holdActiveBadgeAria}
+            title={t.controlsAdvanced.holdActiveBadgeAria}
+          >
+            <Lock size={12} />
+            <span>
+              {t.controlsAdvanced.holdActiveBadge(
+                heldButtonsList
+                  .map((b) => getRetroButtonDisplayName(rom.consoleId, b))
+                  .join('+')
+              )}
+            </span>
           </button>
         )}
 
@@ -2054,11 +2999,17 @@ export function PlayerView({
                   className={`edit-mini-btn ${
                     settings.snapLayoutToGrid ? 'is-active' : ''
                   }`}
-                  onClick={() =>
-                    onUpdateSettings({
-                      snapLayoutToGrid: !settings.snapLayoutToGrid,
-                    })
-                  }
+                  onClick={() => {
+                    const next = !settings.snapLayoutToGrid;
+                    onUpdateSettings({ snapLayoutToGrid: next });
+                    triggerHaptic(settings.hapticsEnabled, 8);
+                    onNotify(
+                      next
+                        ? t.toasts.editorSnapOnToast
+                        : t.toasts.editorSnapOffToast,
+                      2200
+                    );
+                  }}
                   aria-pressed={settings.snapLayoutToGrid}
                   aria-label={t.v110.minimal.snapGridTitle}
                   title={t.v110.minimal.snapGridTitle}
@@ -2070,11 +3021,17 @@ export function PlayerView({
                   className={`edit-mini-btn ${
                     settings.showTouchHitboxes ? 'is-active' : ''
                   }`}
-                  onClick={() =>
-                    onUpdateSettings({
-                      showTouchHitboxes: !settings.showTouchHitboxes,
-                    })
-                  }
+                  onClick={() => {
+                    const next = !settings.showTouchHitboxes;
+                    onUpdateSettings({ showTouchHitboxes: next });
+                    triggerHaptic(settings.hapticsEnabled, 8);
+                    onNotify(
+                      next
+                        ? t.toasts.editorHitboxesOnToast
+                        : t.toasts.editorHitboxesOffToast,
+                      2200
+                    );
+                  }}
                   aria-pressed={settings.showTouchHitboxes}
                   aria-label={t.v110.minimal.hitboxesTitle}
                   title={t.v110.minimal.hitboxesTitle}
@@ -2122,6 +3079,78 @@ export function PlayerView({
                 </button>
               </div>
             </div>
+
+            {spec.hasShoulders && (
+              <div className="edit-action-chips">
+                <button
+                  type="button"
+                  className={`edit-chip-btn ${
+                    layout.showComboLR ? 'is-active' : ''
+                  }`}
+                  onClick={() => {
+                    const next = !layout.showComboLR;
+                    setLayout((prev) => ({ ...prev, showComboLR: next }));
+                    if (next) setSelectedGroup('comboLR');
+                    triggerHaptic(settings.hapticsEnabled, 8);
+                    onNotify(
+                      next
+                        ? t.controlsAdvanced.editorComboLROnToast
+                        : t.controlsAdvanced.editorComboLROffToast,
+                      2200
+                    );
+                  }}
+                  aria-pressed={Boolean(layout.showComboLR)}
+                >
+                  <span>Combo L+R</span>
+                </button>
+                {(selectedGroup === 'shoulderLeft' ||
+                  selectedGroup === 'shoulderRight') && (
+                  <button
+                    type="button"
+                    className={`edit-chip-btn ${
+                      (selectedGroup === 'shoulderLeft'
+                        ? layout.holdTriggers?.left
+                        : layout.holdTriggers?.right)
+                        ? 'is-active'
+                        : ''
+                    }`}
+                    onClick={() => {
+                      const side =
+                        selectedGroup === 'shoulderLeft' ? 'left' : 'right';
+                      const next = !(side === 'left'
+                        ? layout.holdTriggers?.left
+                        : layout.holdTriggers?.right);
+                      setLayout((prev) => ({
+                        ...prev,
+                        holdTriggers: {
+                          ...prev.holdTriggers,
+                          [side]: next,
+                        },
+                      }));
+                      triggerHaptic(settings.hapticsEnabled, 8);
+                      onNotify(
+                        next
+                          ? t.controlsAdvanced.editorHoldTriggerOnToast(
+                              groupLabels[selectedGroup]
+                            )
+                          : t.controlsAdvanced.editorHoldTriggerOffToast(
+                              groupLabels[selectedGroup]
+                            ),
+                        2400
+                      );
+                    }}
+                    aria-pressed={Boolean(
+                      selectedGroup === 'shoulderLeft'
+                        ? layout.holdTriggers?.left
+                        : layout.holdTriggers?.right
+                    )}
+                  >
+                    <Lock size={12} />
+                    <span>{t.controlsAdvanced.shortcutHold}</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="edit-toolbar-controls">
               <label className="edit-slider-group">
@@ -2184,8 +3213,39 @@ export function PlayerView({
           </div>
         )}
 
-        {/* Scène console : Écran bord à bord + Zone contrôles dédiée */}
-        <div ref={stageRef} className="shell-stage">
+        {/* Scène console : Skin communautaire importé OU Coque néo-rétro SéROM */}
+        {isNativePlayer && isCommunitySkinActive && activeSkinRep ? (
+          <div ref={stageRef} className="shell-stage is-community-skin-stage">
+            <DeltaSkinOverlay
+              representation={activeSkinRep}
+              consoleId={rom.consoleId}
+              consoleAspectRatio={
+                isPortrait ? spec.aspectRatio : spec.landscapeAspectRatio
+              }
+              containerWidth={viewport.width}
+              containerHeight={viewport.height}
+              isNativePlaying={isNativePlayingNow}
+              disabled={userPaused || menuOpen || editMode || exitConfirmOpen}
+              menuButtonAriaLabel={t.player.openSeromMenuAria}
+              onViewportRectChange={handleSkinViewportRectChange}
+              onSubScreenRectsChange={handleSkinSubScreenRectsChange}
+              onButtonChange={handleButtonChange}
+              onAnalogChange={handleAnalogChange}
+              onDsTouch={isDs ? handleSkinDsTouch : undefined}
+              onSpecialAction={handleSkinSpecialAction}
+              onPressPulse={handleTouchPulse}
+            />
+            {status !== 'running' && renderStatusOverlay()}
+          </div>
+        ) : (
+        <div
+          ref={stageRef}
+          className={`shell-stage ${
+            !isNativePlayer && isCommunitySkinActive
+              ? 'is-community-skin-stage is-web-skin-stage'
+              : ''
+          }`}
+        >
           <div className="screen-section">
             {isDs ? (
               /* Affichage DS dédié façon Delta : bord à bord empilé (portrait) ou côte à côte (horizontal) */
@@ -2197,11 +3257,27 @@ export function PlayerView({
               >
                 {dsScreenMode !== 'bottom' && (
                   <div
-                    className="ds-screen-pane ds-screen-pane-top"
-                    style={{
-                      width: `${screenMetrics.paneW}px`,
-                      height: `${screenMetrics.paneH}px`,
-                    }}
+                    className={`ds-screen-pane ds-screen-pane-top ${
+                      !isNativePlayer && isCommunitySkinActive && webSkinHoleRect
+                        ? 'web-skin-canvas-pinned'
+                        : ''
+                    }`}
+                    style={
+                      !isNativePlayer &&
+                      isCommunitySkinActive &&
+                      webSkinHoleRect &&
+                      webSkinSubRects.length >= 8
+                        ? {
+                            left: `${webSkinHoleRect.left + webSkinSubRects[0] * webSkinHoleRect.width}px`,
+                            top: `${webSkinHoleRect.top + webSkinSubRects[1] * webSkinHoleRect.height}px`,
+                            width: `${webSkinSubRects[2] * webSkinHoleRect.width}px`,
+                            height: `${webSkinSubRects[3] * webSkinHoleRect.height}px`,
+                          }
+                        : {
+                            width: `${screenMetrics.paneW}px`,
+                            height: `${screenMetrics.paneH}px`,
+                          }
+                    }
                   >
                     <canvas
                       ref={dsTopCanvasRef}
@@ -2212,6 +3288,9 @@ export function PlayerView({
                     {screenFilter === 'lcd' && (
                       <div className="screen-lcd-grid" aria-hidden="true" />
                     )}
+                    {!isNativePlayer && screenFilter === 'crt' && (
+                      <div className="screen-crt-scanlines" aria-hidden="true" />
+                    )}
                     <div className="screen-glass-sheen" aria-hidden="true" />
                     {dsScreenMode === 'top' && renderStatusOverlay()}
                   </div>
@@ -2220,11 +3299,27 @@ export function PlayerView({
                 {dsScreenMode !== 'top' && (
                   <div
                     ref={dsBottomPaneRef}
-                    className="ds-screen-pane ds-screen-pane-bottom is-touch-enabled"
-                    style={{
-                      width: `${screenMetrics.paneW}px`,
-                      height: `${screenMetrics.paneH}px`,
-                    }}
+                    className={`ds-screen-pane ds-screen-pane-bottom is-touch-enabled ${
+                      !isNativePlayer && isCommunitySkinActive && webSkinHoleRect
+                        ? 'web-skin-canvas-pinned'
+                        : ''
+                    }`}
+                    style={
+                      !isNativePlayer &&
+                      isCommunitySkinActive &&
+                      webSkinHoleRect &&
+                      webSkinSubRects.length >= 16
+                        ? {
+                            left: `${webSkinHoleRect.left + webSkinSubRects[8] * webSkinHoleRect.width}px`,
+                            top: `${webSkinHoleRect.top + webSkinSubRects[9] * webSkinHoleRect.height}px`,
+                            width: `${webSkinSubRects[10] * webSkinHoleRect.width}px`,
+                            height: `${webSkinSubRects[11] * webSkinHoleRect.height}px`,
+                          }
+                        : {
+                            width: `${screenMetrics.paneW}px`,
+                            height: `${screenMetrics.paneH}px`,
+                          }
+                    }
                   >
                     <canvas
                       ref={dsBottomCanvasRef}
@@ -2255,6 +3350,9 @@ export function PlayerView({
 
                     {screenFilter === 'lcd' && (
                       <div className="screen-lcd-grid" aria-hidden="true" />
+                    )}
+                    {!isNativePlayer && screenFilter === 'crt' && (
+                      <div className="screen-crt-scanlines" aria-hidden="true" />
                     )}
                     <div className="screen-glass-sheen" aria-hidden="true" />
                     {dsScreenMode === 'bottom' && renderStatusOverlay()}
@@ -2316,35 +3414,57 @@ export function PlayerView({
 
                 <div
                   ref={nativeViewportRef}
-                  className={`screen-viewport-box filter-${screenFilter}`}
-                  style={{
-                    width: `${screenMetrics.paneW}px`,
-                    height: `${screenMetrics.paneH}px`,
-                  }}
+                  className={`screen-viewport-box filter-${screenFilter} ${
+                    !isNativePlayer && isCommunitySkinActive && webSkinHoleRect
+                      ? 'web-skin-canvas-pinned'
+                      : ''
+                  }`}
+                  style={
+                    !isNativePlayer && isCommunitySkinActive && webSkinHoleRect
+                      ? {
+                          left: `${webSkinHoleRect.left}px`,
+                          top: `${webSkinHoleRect.top}px`,
+                          width: `${webSkinHoleRect.width}px`,
+                          height: `${webSkinHoleRect.height}px`,
+                        }
+                      : {
+                          width: `${screenMetrics.paneW}px`,
+                          height: `${screenMetrics.paneH}px`,
+                        }
+                  }
                 >
                   <canvas
                     ref={canvasRef}
                     className="emulator-canvas"
                     width={
                       spec.nativeWidth *
-                      (rom.consoleId === 'snes' ||
-                      rom.consoleId === 'md' ||
-                      rom.consoleId === 'n64'
-                        ? 3
-                        : 4)
+                      (rom.consoleId === 'psp'
+                        ? 2
+                        : rom.consoleId === 'snes' ||
+                            rom.consoleId === 'md' ||
+                            rom.consoleId === 'n64' ||
+                            rom.consoleId === 'ps1'
+                          ? 3
+                          : 4)
                     }
                     height={
                       spec.nativeHeight *
-                      (rom.consoleId === 'snes' ||
-                      rom.consoleId === 'md' ||
-                      rom.consoleId === 'n64'
-                        ? 3
-                        : 4)
+                      (rom.consoleId === 'psp'
+                        ? 2
+                        : rom.consoleId === 'snes' ||
+                            rom.consoleId === 'md' ||
+                            rom.consoleId === 'n64' ||
+                            rom.consoleId === 'ps1'
+                          ? 3
+                          : 4)
                     }
                   />
 
                   {screenFilter === 'lcd' && (
                     <div className="screen-lcd-grid" aria-hidden="true" />
+                  )}
+                  {!isNativePlayer && screenFilter === 'crt' && (
+                    <div className="screen-crt-scanlines" aria-hidden="true" />
                   )}
                   <div className="screen-glass-sheen" aria-hidden="true" />
                   {renderStatusOverlay()}
@@ -2365,41 +3485,96 @@ export function PlayerView({
               editMode && settings.snapLayoutToGrid ? 'has-snap-grid' : ''
             }`}
           >
+            {editMode && snapGuides.x !== null && (
+              <div
+                className="edit-snap-guide is-vertical"
+                style={{ left: `${snapGuides.x}%` }}
+                aria-hidden="true"
+              />
+            )}
+            {editMode && snapGuides.mirrorX !== null && (
+              <div
+                className="edit-snap-guide is-vertical is-mirror"
+                style={{ left: `${snapGuides.mirrorX}%` }}
+                aria-hidden="true"
+              />
+            )}
+            {editMode && snapGuides.y !== null && (
+              <div
+                className="edit-snap-guide is-horizontal"
+                style={{ top: `${snapGuides.y}%` }}
+                aria-hidden="true"
+              />
+            )}
+
             {spec.hasShoulders &&
               renderAnchor(
-                'shoulders',
-                <ShoulderCluster
+                'shoulderLeft',
+                <ShoulderTriggerCluster
+                  side="left"
+                  quadTriggers={rom.consoleId === 'ps1'}
+                  holdMode={Boolean(layout.holdTriggers?.left)}
                   disabled={editMode || menuOpen}
                   onButtonChange={handleButtonChange}
                   onPressPulse={handleTouchPulse}
                 />
               )}
 
-            {renderAnchor(
-              'dpad',
-              rom.consoleId === 'n64' ? (
-                <div className="n64-left-stack">
-                  <AnalogStickControl
-                    disabled={editMode || menuOpen}
-                    onAnalogChange={handleLeftStickChange}
-                    onEngagePulse={handleTouchPulse}
-                  />
-                  <div className="n64-dpad-wrap">
-                    <DPadControl
-                      disabled={editMode || menuOpen}
-                      onButtonChange={handleButtonChange}
-                      onDirectionPulse={handleTouchPulse}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <DPadControl
+            {spec.hasShoulders &&
+              renderAnchor(
+                'shoulderRight',
+                <ShoulderTriggerCluster
+                  side="right"
+                  quadTriggers={rom.consoleId === 'ps1'}
+                  holdMode={Boolean(layout.holdTriggers?.right)}
                   disabled={editMode || menuOpen}
                   onButtonChange={handleButtonChange}
-                  onDirectionPulse={handleTouchPulse}
+                  onPressPulse={handleTouchPulse}
                 />
-              )
+              )}
+
+            {hasComboLR &&
+              renderAnchor(
+                'comboLR',
+                <ComboLRButton
+                  disabled={editMode || menuOpen}
+                  onComboChange={handleComboLRChange}
+                  onPressPulse={handleTouchPulse}
+                />
+              )}
+
+            {renderAnchor(
+              'dpad',
+              <DPadControl
+                disabled={editMode || menuOpen}
+                onButtonChange={handleButtonChange}
+                onDirectionPulse={handleTouchPulse}
+              />
             )}
+
+            {hasLeftStick &&
+              renderAnchor(
+                'stickLeft',
+                <AnalogStickControl
+                  className={
+                    rom.consoleId === 'psp'
+                      ? 'is-psp-stick'
+                      : rom.consoleId === 'ps1'
+                        ? 'is-ps1-stick'
+                        : ''
+                  }
+                  ariaLabel={
+                    rom.consoleId === 'psp'
+                      ? t.player.pspStickAria
+                      : rom.consoleId === 'ps1'
+                        ? t.player.ps1StickAria
+                        : t.player.analogStickAria
+                  }
+                  disabled={editMode || menuOpen}
+                  onAnalogChange={handleLeftStickChange}
+                  onEngagePulse={handleTouchPulse}
+                />
+              )}
 
             {renderAnchor(
               'ab',
@@ -2413,6 +3588,18 @@ export function PlayerView({
               />
             )}
 
+            {hasRightStick &&
+              renderAnchor(
+                'stickRight',
+                <AnalogStickControl
+                  className="is-ps1-stick"
+                  ariaLabel={t.player.ps1RightStickAria}
+                  disabled={editMode || menuOpen}
+                  onAnalogChange={handleRightStickChange}
+                  onEngagePulse={handleTouchPulse}
+                />
+              )}
+
             {renderAnchor(
               'system',
               <SystemCluster
@@ -2421,6 +3608,18 @@ export function PlayerView({
                 onButtonChange={handleButtonChange}
                 onPressPulse={handleTouchPulse}
                 onOpenMenu={() => setMenuOpen(true)}
+                ps1AnalogToggle={
+                  rom.consoleId === 'ps1'
+                    ? {
+                        enabled: ps1PadMode === 'analog',
+                        ariaLabel: t.player.ps1AnalogToggleAria,
+                        onToggle: () =>
+                          handleChangePs1PadMode(
+                            ps1PadMode === 'analog' ? 'standard' : 'analog'
+                          ),
+                      }
+                    : undefined
+                }
               />
             )}
 
@@ -2449,7 +3648,30 @@ export function PlayerView({
               </div>
             )}
           </div>
+
+          {!isNativePlayer && isCommunitySkinActive && activeSkinRep && (
+            <DeltaSkinOverlay
+              representation={activeSkinRep}
+              consoleId={rom.consoleId}
+              consoleAspectRatio={
+                isPortrait ? spec.aspectRatio : spec.landscapeAspectRatio
+              }
+              containerWidth={viewport.width}
+              containerHeight={viewport.height}
+              isNativePlaying={status === 'running'}
+              disabled={userPaused || menuOpen || editMode || exitConfirmOpen}
+              menuButtonAriaLabel={t.player.openSeromMenuAria}
+              onViewportRectChange={handleSkinViewportRectChange}
+              onSubScreenRectsChange={handleSkinSubScreenRectsChange}
+              onButtonChange={handleButtonChange}
+              onAnalogChange={handleAnalogChange}
+              onDsTouch={isDs ? handleSkinDsTouch : undefined}
+              onSpecialAction={handleSkinSpecialAction}
+              onPressPulse={handleTouchPulse}
+            />
+          )}
         </div>
+        )}
       </div>
 
       <InGameMenuDialog
@@ -2466,6 +3688,9 @@ export function PlayerView({
         dsScreenMode={dsScreenMode}
         megaDrivePadMode={megaDrivePadMode}
         n64RenderMode={n64RenderMode}
+        ps1PadMode={ps1PadMode}
+        diskCount={diskInfo.total}
+        currentDisk={diskInfo.current}
         orientation={orientation}
         canFullscreen={canFullscreen}
         isFullscreen={isFullscreen}
@@ -2475,6 +3700,21 @@ export function PlayerView({
         paused={userPaused}
         saveStates={saveStates}
         activeCheatsCount={activeCheatsCount}
+        gamepadConfig={gamepadConfig}
+        onUpdateGamepadConfig={onUpdateGamepadConfig}
+        matchingSkinName={parsedCommunitySkin?.meta.name ?? null}
+        matchingSkinHasPortrait={Boolean(parsedCommunitySkin?.portrait)}
+        matchingSkinHasLandscape={Boolean(parsedCommunitySkin?.landscape)}
+        isCommunitySkinActive={isCommunitySkinActive}
+        useImportedSkin={settings.useImportedSkin !== false}
+        importingSkin={importingSkin}
+        onActivateImportedSkin={() =>
+          onUpdateSettings({ useImportedSkin: true })
+        }
+        onImportCommunitySkin={onImportCommunitySkin}
+        onInstallWebCatalogSkin={onInstallWebCatalogSkin}
+        onDeleteCommunitySkin={onDeleteCommunitySkin}
+        installedSkin={installedSkin}
         onClose={() => setMenuOpen(false)}
         onTogglePause={handleTogglePause}
         onCreateSaveState={async () => {
@@ -2528,6 +3768,19 @@ export function PlayerView({
           setReloadNonce((n) => n + 1);
           setMenuOpen(false);
           onNotify(t.toasts.consoleRestarted);
+        }}
+        onChangePs1PadMode={handleChangePs1PadMode}
+        onChangeDisk={async (index) => {
+          const engine = engineRef.current;
+          if (!engine?.changeDisk) return;
+          try {
+            const next = await engine.changeDisk(index);
+            setDiskInfo(next);
+            playUiTone(settings.soundEffectsEnabled, 'inject');
+            onNotify(t.toasts.discChanged(next.current + 1));
+          } catch {
+            onNotify(t.toasts.discChangeError);
+          }
         }}
         onToggleOrientation={handleToggleOrientation}
         onToggleFullscreen={handleToggleFullscreen}

@@ -107,30 +107,6 @@
   gap: 14px;
 }
 
-.library-heading-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  flex: 1 1 auto;
-  gap: 6px 8px;
-}
-
-.consoles-info-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: none;
-  background: transparent;
-  padding: 2px 4px;
-  color: var(--accent-serum-text);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.consoles-info-link:hover {
-  text-decoration: underline;
-}
-
 .injection-consoles-row {
   display: flex;
   flex-wrap: wrap;
@@ -146,19 +122,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.settings-tabs {
-  width: 100%;
-  justify-content: space-between;
-}
-
-.settings-tabs .segmented-option {
-  flex: 1;
-  text-align: center;
-  padding: 7px 4px;
-  font-size: 0.78rem;
-  white-space: nowrap;
 }
 
 .licenses-list {
@@ -196,14 +159,6 @@
   white-space: nowrap;
 }
 
-.game-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .supported-consoles-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -238,60 +193,11 @@
   font-weight: 700;
 }
 
-.library-count {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-
-.library-controls-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.library-controls-row .segmented-control {
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.library-controls-row .segmented-control::-webkit-scrollbar {
-  display: none;
-}
-
-.library-search-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
 .library-search-icon {
   position: absolute;
   left: 12px;
   color: var(--text-secondary);
   pointer-events: none;
-}
-
-.library-search {
-  height: 38px;
-  width: 210px;
-  padding: 0 12px 0 36px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-  transition: border-color var(--dur-fast) var(--ease-snappy),
-    width var(--dur-med) var(--ease-snappy);
-}
-
-.library-search:focus {
-  border-color: var(--accent-serum-text);
-  outline: none;
 }
 
 /* État vide : Station d'injection SéROM (compacte, lisible en 1 écran sans scroll) */
@@ -568,14 +474,6 @@
 
   .header-add-label {
     display: none;
-  }
-
-  .library-search {
-    width: 100%;
-  }
-
-  .library-search-wrap {
-    flex: 1 1 100%;
   }
 }
 
@@ -1114,7 +1012,7 @@
   max-width: 1180px;
   width: 100%;
   margin: 0 auto;
-  padding: 16px clamp(14px, 3vw, 28px) max(22px, env(safe-area-inset-bottom));
+  padding: 16px clamp(14px, 3vw, 28px) calc(22px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-wrap: wrap;
@@ -1144,24 +1042,9 @@
   }
 
   .library-footer {
-    padding: 12px 14px max(16px, env(safe-area-inset-bottom));
+    padding: 12px 14px calc(18px + env(safe-area-inset-bottom, 0px));
     justify-content: center;
   }
-}
-
-.btn-inline-spinner {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 2.2px solid rgba(13, 19, 26, 0.25);
-  border-top-color: #0d131a;
-  animation: serom-spin 700ms linear infinite;
-  flex-shrink: 0;
-}
-
-.btn-inline-spinner.is-light {
-  border-color: rgba(199, 255, 43, 0.25);
-  border-top-color: var(--accent-serum);
 }
 
 .importing-banner {
@@ -1458,45 +1341,6 @@
   flex-shrink: 0;
 }
 
-/* Guide d'onboarding en 3 étapes (anti-1★ lorsque la ludothèque est vide) */
-.empty-onboarding-card {
-  width: 100%;
-  max-width: 460px;
-  margin-top: 6px;
-  padding: 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-alt);
-  text-align: left;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.empty-onboarding-head {
-  font-family: var(--font-display);
-  font-size: var(--text-sm);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--accent-serum-text);
-}
-
-.empty-onboarding-steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.empty-onboarding-steps li {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
 .empty-step-num {
   width: 24px;
   height: 24px;
@@ -1512,29 +1356,6 @@
   align-items: center;
   justify-content: center;
   margin-top: 1px;
-}
-
-.empty-step-body {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  font-size: var(--text-sm);
-}
-
-.empty-step-body strong {
-  color: var(--text-primary);
-  font-weight: 700;
-}
-
-.empty-step-body span {
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-}
-
-.empty-faq-btn {
-  width: 100%;
-  min-height: 38px;
-  font-size: var(--text-sm);
 }
 
 /* ===== v1.1.0 : Fiche Jeu plein écran (3 onglets) ===== */
@@ -1754,40 +1575,12 @@
   background: var(--bg-surface);
 }
 
-.game-sram-head-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 .game-sram-head {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
   flex: 1;
-}
-
-.game-sram-del-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--accent-danger) 28%, var(--border-subtle));
-  background: transparent;
-  color: var(--accent-danger);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: background-color var(--dur-fast) var(--ease-snappy),
-    border-color var(--dur-fast) var(--ease-snappy);
-}
-
-.game-sram-del-btn:hover,
-.game-sram-del-btn.is-active {
-  background: color-mix(in srgb, var(--accent-danger) 14%, transparent);
-  border-color: color-mix(in srgb, var(--accent-danger) 50%, transparent);
 }
 
 .game-saves-section-head {
@@ -2929,4 +2722,698 @@
   color: var(--text-on-accent);
   border-color: transparent;
   transform: scale(0.94);
+}
+
+/* ===== v1.2 : Dossier ROM lié (SAF sans copie) ===== */
+.is-spinning {
+  animation: serom-spin 900ms linear infinite;
+}
+
+.rom-folder-card {
+  gap: 10px;
+}
+
+.rom-folder-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rom-folder-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rom-folder-badge-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+}
+
+.rom-folder-badge {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--accent-serum-text);
+  word-break: break-word;
+}
+
+.rom-folder-tip {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.rom-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rom-folder-btn {
+  flex: 1 1 0;
+  min-width: 94px;
+  min-height: 38px;
+  font-size: var(--text-xs);
+  padding: 8px 10px;
+}
+
+.rom-folder-link-cta {
+  width: 100%;
+  min-height: 42px;
+}
+
+/* ==========================================================================
+   Contrôles avancés : Remapping manette par console, raccourcis bonus & J1/J2
+   ========================================================================== */
+.gamepad-config-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gamepad-listen-banner {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1.5px solid var(--accent-serum);
+  background: color-mix(in srgb, var(--accent-serum) 14%, #0f1620);
+  color: #f4ffcf;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+  animation: gamepad-listen-pulse 1.3s ease-in-out infinite;
+}
+
+@keyframes gamepad-listen-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(199, 255, 43, 0.35), 0 10px 24px rgba(0, 0, 0, 0.32);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(199, 255, 43, 0.14), 0 10px 24px rgba(0, 0, 0, 0.32);
+  }
+}
+
+.gamepad-listen-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.gamepad-listen-copy strong {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  color: var(--accent-serum);
+}
+
+.gamepad-listen-copy span {
+  font-size: 0.74rem;
+  color: rgba(240, 246, 255, 0.86);
+  line-height: 1.35;
+}
+
+.gamepad-listen-cancel {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.gamepad-sub-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.gamepad-sub-desc {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.gamepad-config-stack.is-glass .gamepad-sub-title,
+.gamepad-config-stack.is-glass .gamepad-row-title,
+.gamepad-config-stack.is-glass .gamepad-slot-name,
+.gamepad-config-stack.is-glass .gamepad-bind-action,
+.gamepad-config-stack.is-glass .gamepad-remap-label {
+  color: #f3f7fc;
+}
+
+.gamepad-config-stack.is-glass .gamepad-sub-desc,
+.gamepad-config-stack.is-glass .gamepad-hold-help {
+  color: rgba(235, 243, 255, 0.72);
+}
+
+.gamepad-slots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gamepad-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gamepad-slot-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 130px;
+  color: var(--accent-serum-text);
+}
+
+.gamepad-config-stack.is-glass .gamepad-slot-meta {
+  color: var(--accent-serum);
+}
+
+.gamepad-slot-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gamepad-slot-seg {
+  flex-shrink: 0;
+}
+
+.gamepad-slot-seg .segmented-option {
+  padding: 5px 10px;
+  font-size: 0.75rem;
+}
+
+.gamepad-row-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gamepad-row-block + .gamepad-row-block {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.gamepad-config-stack.is-glass .gamepad-row-block + .gamepad-row-block {
+  border-top-color: rgba(255, 255, 255, 0.12);
+}
+
+.gamepad-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gamepad-row-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.gamepad-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gamepad-bind-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gamepad-bind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+}
+
+.gamepad-config-stack.is-glass .gamepad-bind-row,
+.gamepad-config-stack.is-glass .gamepad-remap-cell {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.gamepad-bind-action {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.gamepad-bind-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.gamepad-bind-pill {
+  min-height: 30px;
+  min-width: 72px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  font-weight: 700;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.gamepad-bind-pill.is-bound {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--accent-serum) 55%, var(--border-strong));
+}
+
+.gamepad-config-stack.is-glass .gamepad-bind-pill {
+  background: rgba(12, 17, 25, 0.72);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: rgba(235, 243, 255, 0.74);
+}
+
+.gamepad-config-stack.is-glass .gamepad-bind-pill.is-bound {
+  color: #f4ffcf;
+  border-color: rgba(199, 255, 43, 0.55);
+}
+
+.gamepad-bind-pill.is-listening {
+  background: var(--accent-serum) !important;
+  color: #0d131a !important;
+  border-color: transparent !important;
+}
+
+.gamepad-bind-clear {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gamepad-config-stack.is-glass .gamepad-bind-clear {
+  border-color: rgba(255, 255, 255, 0.18);
+  color: rgba(235, 243, 255, 0.75);
+}
+
+.gamepad-hold-help {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-cyan) 10%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--accent-cyan) 35%, transparent);
+}
+
+.gamepad-remap-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gamepad-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-alt);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.gamepad-config-stack.is-glass .gamepad-reset-btn {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f3f7fc;
+}
+
+.gamepad-console-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.gamepad-console-chip {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-alt);
+  color: var(--text-secondary);
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.gamepad-console-chip.is-active {
+  background: var(--accent-serum);
+  color: #0d131a;
+  border-color: transparent;
+}
+
+.gamepad-config-stack.is-glass .gamepad-console-chip:not(.is-active) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: rgba(235, 243, 255, 0.82);
+}
+
+.gamepad-console-dot,
+.gamepad-custom-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.gamepad-console-chip.is-active .gamepad-console-dot {
+  background: #0d131a;
+}
+
+.gamepad-remap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+@media (max-width: 360px) {
+  .gamepad-remap-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gamepad-remap-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.gamepad-remap-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.gamepad-bt-btn {
+  margin-top: 8px;
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+}
+
+/* Pastille 8e coque « Personnalisé » harmonisée avec les 7 thèmes intégrés */
+.shell-swatch-pill.is-custom-skin-swatch {
+  background: linear-gradient(135deg, #2ce6d2 0%, #6366f1 52%, #c7ff2b 100%);
+  color: #0d131a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shell-swatch-pill.is-custom-skin-swatch::after {
+  display: none;
+}
+
+/* ==========================================================================
+   Carte Skin personnalisé importé (Réglages -> Coques & Tactile)
+   ========================================================================== */
+.community-skin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.community-skin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.community-skin-summary {
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--bg-surface-alt);
+  border: 1px solid var(--border-subtle);
+}
+
+.community-skin-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.community-skin-name {
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.community-skin-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.community-skin-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.community-skin-badge.is-console {
+  background: color-mix(in srgb, var(--accent-serum) 18%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent-serum) 45%, transparent);
+  color: var(--accent-serum-text);
+}
+
+.community-skin-size {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.community-skin-toggle-row {
+  padding-top: 2px;
+}
+
+.community-skin-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.community-skin-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.community-skin-web-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent-serum-text);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent-serum-text) 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.community-skin-web-link:hover {
+  text-decoration-color: var(--accent-serum-text);
+}
+
+.community-skin-note {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+/* Sélecteur compact de skins serom.app dans l'émulateur Web (Réglages & Menu Pause) */
+.web-catalog-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.web-catalog-picker-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.web-catalog-picker.is-glass .web-catalog-picker-label {
+  color: rgba(235, 243, 255, 0.78);
+}
+
+.web-catalog-picker-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.web-catalog-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.web-catalog-skin-btn {
+  width: 100%;
+  padding: 6px 10px 6px 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-alt);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.web-catalog-picker.is-glass .web-catalog-skin-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f4f8ff;
+}
+
+.web-catalog-skin-btn:hover:not(:disabled),
+.web-catalog-skin-btn.is-active {
+  border-color: var(--accent-serum-text);
+}
+
+.web-catalog-skin-thumb {
+  width: 64px;
+  height: 36px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #0b1018;
+}
+
+.web-catalog-skin-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.web-catalog-skin-info strong {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.web-catalog-skin-info span {
+  font-size: 0.7rem;
+  opacity: 0.76;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.web-catalog-skin-cta {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-serum) 18%, transparent);
+  color: var(--accent-serum-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }

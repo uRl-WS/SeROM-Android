@@ -26,6 +26,7 @@ interface FaceButtonDef {
   label: string;
   retroButton: RetroButton;
   extraClass?: string;
+  geoGlyph?: 'triangle' | 'square' | 'circle' | 'cross';
 }
 
 const FACE_LAYOUT_DEFS: Record<FaceButtonsLayout, FaceButtonDef[]> = {
@@ -46,6 +47,36 @@ const FACE_LAYOUT_DEFS: Record<FaceButtonsLayout, FaceButtonDef[]> = {
     { id: 'y', label: 'Y', retroButton: 'y', extraClass: 'diamond-btn-y' },
     { id: 'a', label: 'A', retroButton: 'a', extraClass: 'diamond-btn-a' },
     { id: 'b', label: 'B', retroButton: 'b', extraClass: 'diamond-btn-b' },
+  ],
+  'ps1-diamond': [
+    {
+      id: 'tri',
+      label: '△',
+      retroButton: 'x',
+      extraClass: 'diamond-btn-x',
+      geoGlyph: 'triangle',
+    },
+    {
+      id: 'sq',
+      label: '□',
+      retroButton: 'y',
+      extraClass: 'diamond-btn-y',
+      geoGlyph: 'square',
+    },
+    {
+      id: 'cir',
+      label: '○',
+      retroButton: 'a',
+      extraClass: 'diamond-btn-a',
+      geoGlyph: 'circle',
+    },
+    {
+      id: 'crs',
+      label: '×',
+      retroButton: 'b',
+      extraClass: 'diamond-btn-b',
+      geoGlyph: 'cross',
+    },
   ],
   'md-3': [
     { id: 'a', label: 'A', retroButton: 'y', extraClass: 'md-btn-a' },
@@ -94,6 +125,35 @@ interface FaceButtonsClusterProps extends ActionButtonsProps {
   layout: FaceButtonsLayout;
   consoleId: ConsoleId;
   onAnalogChange?: (stick: AnalogStickId, x: number, y: number) => void;
+}
+
+function Ps1GeometricGlyph({
+  shape,
+}: {
+  shape: 'triangle' | 'square' | 'circle' | 'cross';
+}) {
+  return (
+    <svg
+      className="ps1-geo-svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {shape === 'triangle' && <polygon points="12,5 19.2,18 4.8,18" />}
+      {shape === 'circle' && <circle cx="12" cy="12" r="6.8" />}
+      {shape === 'square' && <rect x="6" y="6" width="12" height="12" rx="1.2" />}
+      {shape === 'cross' && (
+        <>
+          <line x1="6.5" y1="6.5" x2="17.5" y2="17.5" />
+          <line x1="17.5" y1="6.5" x2="6.5" y2="17.5" />
+        </>
+      )}
+    </svg>
+  );
 }
 
 function CArrowGlyph({ dir }: { dir: 'cu' | 'cd' | 'cl' | 'cr' }) {
@@ -393,16 +453,18 @@ function StandardFaceButtonsCluster({
   const wrapperClass =
     layout === 'abxy-diamond'
       ? `diamond-well ${consoleId === 'snes' ? 'is-snes-colors' : ''}`
-      : layout === 'ab-flat'
-        ? 'ab-flat-well'
-        : layout === 'md-3'
-          ? 'md3-well'
-          : layout === 'md-6'
-            ? 'md6-well'
-            : 'ab-well';
+      : layout === 'ps1-diamond'
+        ? 'diamond-well is-ps1-geometric'
+        : layout === 'ab-flat'
+          ? 'ab-flat-well'
+          : layout === 'md-3'
+            ? 'md3-well'
+            : layout === 'md-6'
+              ? 'md6-well'
+              : 'ab-well';
 
   const buttonBaseClass =
-    layout === 'abxy-diamond'
+    layout === 'abxy-diamond' || layout === 'ps1-diamond'
       ? 'diamond-btn'
       : layout === 'ab-flat'
         ? 'ab-flat-button'
@@ -436,7 +498,11 @@ function StandardFaceButtonsCluster({
             }`}
             aria-label={t.player.buttonLabel(def.label)}
           >
-            {def.label}
+            {def.geoGlyph ? (
+              <Ps1GeometricGlyph shape={def.geoGlyph} />
+            ) : (
+              def.label
+            )}
           </div>
         );
       })}
@@ -449,6 +515,8 @@ interface SingleTouchButtonProps {
   label: string;
   className: string;
   disabled?: boolean;
+  /** Mode Maintien (bascule) : 1 appui verrouille la touche enfoncée, 2e appui la relâche */
+  holdMode?: boolean;
   onButtonChange: (button: RetroButton, pressed: boolean) => void;
   onPressPulse?: () => void;
 }
@@ -458,15 +526,38 @@ function SingleTouchButton({
   label,
   className,
   disabled = false,
+  holdMode = false,
   onButtonChange,
   onPressPulse,
 }: SingleTouchButtonProps) {
   const [isPressed, setIsPressed] = useState(false);
+  const [isHoldLocked, setIsHoldLocked] = useState(false);
+
+  // Libérer proprement si le bouton devient inactif (pause / menu / mode édition) ou si holdMode change
+  useEffect(() => {
+    if (disabled || !holdMode) {
+      if (isHoldLocked) {
+        setIsHoldLocked(false);
+        onButtonChange(button, false);
+      }
+    }
+    if (disabled && isPressed) {
+      setIsPressed(false);
+      onButtonChange(button, false);
+    }
+  }, [disabled, holdMode, isHoldLocked, isPressed, button, onButtonChange]);
 
   const down = (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (disabled) return;
     e.preventDefault();
     e.stopPropagation();
+    if (holdMode) {
+      const next = !isHoldLocked;
+      setIsHoldLocked(next);
+      onButtonChange(button, next);
+      onPressPulse?.();
+      return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     setIsPressed(true);
     onButtonChange(button, true);
@@ -474,7 +565,7 @@ function SingleTouchButton({
   };
 
   const up = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    if (!isPressed) return;
+    if (holdMode || !isPressed) return;
     e.preventDefault();
     setIsPressed(false);
     onButtonChange(button, false);
@@ -483,43 +574,121 @@ function SingleTouchButton({
   return (
     <button
       type="button"
-      className={`${className} ${isPressed ? 'is-pressed' : ''}`}
+      className={`${className} ${isPressed || isHoldLocked ? 'is-pressed' : ''} ${
+        holdMode ? 'is-hold-mode' : ''
+      } ${isHoldLocked ? 'is-hold-locked' : ''}`}
       aria-label={label}
+      aria-pressed={holdMode ? isHoldLocked : undefined}
       onPointerDown={down}
       onPointerUp={up}
       onPointerCancel={up}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {label}
+      <span>{label}</span>
+      {holdMode && (
+        <span
+          className={`shoulder-hold-dot ${isHoldLocked ? 'is-on' : ''}`}
+          aria-hidden="true"
+        />
+      )}
     </button>
   );
 }
 
-export function ShoulderCluster({
+interface ShoulderTriggerClusterProps extends ActionButtonsProps {
+  /** Côté de la gâchette : gauche (L ou L1/L2) ou droite (R ou R2/R1) */
+  side: 'left' | 'right';
+  /** Affiche une paire L1/L2 ou R2/R1 pour les consoles à 4 gâchettes (PS1) */
+  quadTriggers?: boolean;
+  /** Active le mode Maintien (bascule) sur cette gâchette */
+  holdMode?: boolean;
+}
+
+export function ShoulderTriggerCluster({
+  side,
   disabled = false,
+  quadTriggers = false,
+  holdMode = false,
   onButtonChange,
   onPressPulse,
-}: ActionButtonsProps) {
+}: ShoulderTriggerClusterProps) {
   const { t } = useI18n();
+  if (quadTriggers) {
+    if (side === 'left') {
+      return (
+        <div
+          className="shoulder-trigger-group shoulder-pair shoulder-pair-left is-quad-shoulders"
+          role="group"
+          aria-label={t.player.groupShoulderLeftPs1}
+        >
+          <SingleTouchButton
+            button="l"
+            label="L1"
+            className="shoulder-btn shoulder-btn-l shoulder-btn-quad"
+            disabled={disabled}
+            holdMode={holdMode}
+            onButtonChange={onButtonChange}
+            onPressPulse={onPressPulse}
+          />
+          <SingleTouchButton
+            button="l2"
+            label="L2"
+            className="shoulder-btn shoulder-btn-l2 shoulder-btn-quad is-secondary-trigger"
+            disabled={disabled}
+            holdMode={holdMode}
+            onButtonChange={onButtonChange}
+            onPressPulse={onPressPulse}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className="shoulder-trigger-group shoulder-pair shoulder-pair-right is-quad-shoulders"
+        role="group"
+        aria-label={t.player.groupShoulderRightPs1}
+      >
+        <SingleTouchButton
+          button="r2"
+          label="R2"
+          className="shoulder-btn shoulder-btn-r2 shoulder-btn-quad is-secondary-trigger"
+          disabled={disabled}
+          holdMode={holdMode}
+          onButtonChange={onButtonChange}
+          onPressPulse={onPressPulse}
+        />
+        <SingleTouchButton
+          button="r"
+          label="R1"
+          className="shoulder-btn shoulder-btn-r shoulder-btn-quad"
+          disabled={disabled}
+          holdMode={holdMode}
+          onButtonChange={onButtonChange}
+          onPressPulse={onPressPulse}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
-      className="shoulders-row"
+      className={`shoulder-trigger-group is-single-${side}`}
       role="group"
-      aria-label={t.player.shouldersAria}
+      aria-label={
+        side === 'left'
+          ? t.player.groupShoulderLeft
+          : t.player.groupShoulderRight
+      }
     >
       <SingleTouchButton
-        button="l"
-        label="L"
-        className="shoulder-btn shoulder-btn-l"
+        button={side === 'left' ? 'l' : 'r'}
+        label={side === 'left' ? 'L' : 'R'}
+        className={`shoulder-btn ${
+          side === 'left' ? 'shoulder-btn-l' : 'shoulder-btn-r'
+        }`}
         disabled={disabled}
-        onButtonChange={onButtonChange}
-        onPressPulse={onPressPulse}
-      />
-      <SingleTouchButton
-        button="r"
-        label="R"
-        className="shoulder-btn shoulder-btn-r"
-        disabled={disabled}
+        holdMode={holdMode}
         onButtonChange={onButtonChange}
         onPressPulse={onPressPulse}
       />
@@ -527,9 +696,70 @@ export function ShoulderCluster({
   );
 }
 
+interface ComboLRButtonProps {
+  disabled?: boolean;
+  onComboChange: (pressed: boolean) => void;
+  onPressPulse?: () => void;
+}
+
+/**
+ * Pastille tactile optionnelle Combo L + R (ex. esquive 1 doigt sur God of War PSP).
+ */
+export function ComboLRButton({
+  disabled = false,
+  onComboChange,
+  onPressPulse,
+}: ComboLRButtonProps) {
+  const { t } = useI18n();
+  const [isPressed, setIsPressed] = useState(false);
+
+  useEffect(() => {
+    if (disabled && isPressed) {
+      setIsPressed(false);
+      onComboChange(false);
+    }
+  }, [disabled, isPressed, onComboChange]);
+
+  const down = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsPressed(true);
+    onComboChange(true);
+    onPressPulse?.();
+  };
+
+  const up = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!isPressed) return;
+    e.preventDefault();
+    setIsPressed(false);
+    onComboChange(false);
+  };
+
+  return (
+    <button
+      type="button"
+      className={`shoulder-btn combo-lr-btn ${isPressed ? 'is-pressed' : ''}`}
+      aria-label={t.controlsAdvanced.comboLRAria}
+      onPointerDown={down}
+      onPointerUp={up}
+      onPointerCancel={up}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      L+R
+    </button>
+  );
+}
+
 interface SystemClusterProps extends ActionButtonsProps {
   systemLayout: SystemButtonsLayout;
   onOpenMenu: () => void;
+  ps1AnalogToggle?: {
+    enabled: boolean;
+    onToggle: () => void;
+    ariaLabel: string;
+  };
 }
 
 export function SystemCluster({
@@ -538,6 +768,7 @@ export function SystemCluster({
   onButtonChange,
   onPressPulse,
   onOpenMenu,
+  ps1AnalogToggle,
 }: SystemClusterProps) {
   const { t } = useI18n();
   const [selectPressed, setSelectPressed] = useState(false);
@@ -621,6 +852,83 @@ export function SystemCluster({
             <span className="n64-landscape-pill-text">START</span>
           </button>
           <span className="pill-btn-label n64-portrait-pill-label">START</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (ps1AnalogToggle) {
+    return (
+      <div
+        className="system-row is-ps1-system"
+        role="group"
+        aria-label={t.player.systemButtonsAria}
+      >
+        <button
+          type="button"
+          className={`ps1-analog-pill ${
+            ps1AnalogToggle.enabled ? 'is-analog-on' : ''
+          }`}
+          aria-pressed={ps1AnalogToggle.enabled}
+          aria-label={ps1AnalogToggle.ariaLabel}
+          onPointerDown={(e) => {
+            if (disabled) return;
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            if (disabled) return;
+            e.stopPropagation();
+            onPressPulse?.();
+            ps1AnalogToggle.onToggle();
+          }}
+        >
+          <span
+            className={`ps1-analog-led ${
+              ps1AnalogToggle.enabled ? 'is-on' : ''
+            }`}
+            aria-hidden="true"
+          />
+          <span>ANALOG</span>
+        </button>
+
+        <div className="ps1-system-bottom-row">
+          <div className="pill-btn-wrap">
+            <button
+              type="button"
+              className={`${btnShapeClass} ${selectPressed ? 'is-pressed' : ''}`}
+              aria-label="SELECT"
+              onContextMenu={(e) => e.preventDefault()}
+              {...bindPill('select', setSelectPressed)}
+            />
+            <span className="pill-btn-label">SELECT</span>
+          </div>
+
+          <div className="pill-btn-wrap">
+            <button
+              type="button"
+              className="menu-emblem-btn"
+              aria-label={t.player.openSeromMenuAria}
+              onClick={(e) => {
+                if (disabled) return;
+                e.stopPropagation();
+                onOpenMenu();
+              }}
+            >
+              <Menu size={17} />
+            </button>
+            <span className="pill-btn-label">MENU</span>
+          </div>
+
+          <div className="pill-btn-wrap">
+            <button
+              type="button"
+              className={`${btnShapeClass} ${startPressed ? 'is-pressed' : ''}`}
+              aria-label="START"
+              onContextMenu={(e) => e.preventDefault()}
+              {...bindPill('start', setStartPressed)}
+            />
+            <span className="pill-btn-label">START</span>
+          </div>
         </div>
       </div>
     );

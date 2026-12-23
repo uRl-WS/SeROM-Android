@@ -14,6 +14,7 @@ import {
 import {
   ArrowUpDown,
   ChevronDown,
+  FolderOpen,
   Gamepad2,
   Grid3x3,
   HelpCircle,
@@ -22,6 +23,7 @@ import {
   MoreHorizontal,
   Play,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Settings,
@@ -31,11 +33,13 @@ import {
 } from 'lucide-react';
 import { GOOGLE_PLAY_URL } from '../data/links';
 import { CONSOLES, CONSOLE_LIST } from '../data/shells';
+import { WEB_DEMO_GAMES, type WebDemoGame } from '../data/webDemos';
 import { useConnectedGamepads } from '../hooks/useConnectedGamepads';
 import { useI18n } from '../i18n';
 import {
   isMobileAndroidBrowser,
   isNativeAndroid,
+  type LinkedRomFolderInfo,
 } from '../platform/nativeBridge';
 import type { ConsoleId, RomMetadata } from '../types/serom';
 import { triggerHaptic } from '../utils/haptics';
@@ -52,6 +56,10 @@ interface LibraryViewProps {
   importingLabel: string | null;
   onImportFiles: (files: FileList | File[]) => Promise<void>;
   onPickNativeRoms?: () => Promise<void>;
+  linkedFolder?: LinkedRomFolderInfo;
+  scanningFolder?: boolean;
+  onPickLinkedRomFolder?: () => Promise<void>;
+  onRefreshLinkedFolder?: () => Promise<void>;
   onLaunchRom: (rom: RomMetadata) => void;
   onOpenOptions: (rom: RomMetadata) => void;
   onOpenSettings: () => void;
@@ -59,6 +67,7 @@ interface LibraryViewProps {
   onOpenFaq?: () => void;
   onOpenGamepad?: () => void;
   onBackToOverview?: () => void;
+  onLaunchWebDemo?: (demo: WebDemoGame) => Promise<void>;
 }
 
 type ConsoleFilter = 'all' | ConsoleId;
@@ -104,6 +113,10 @@ export function LibraryView({
   importingLabel,
   onImportFiles,
   onPickNativeRoms,
+  linkedFolder,
+  scanningFolder = false,
+  onPickLinkedRomFolder,
+  onRefreshLinkedFolder,
   onLaunchRom,
   onOpenOptions,
   onOpenSettings,
@@ -111,6 +124,7 @@ export function LibraryView({
   onOpenFaq,
   onOpenGamepad,
   onBackToOverview,
+  onLaunchWebDemo,
 }: LibraryViewProps) {
   const { t, formatDuration } = useI18n();
   const isAndroid = isNativeAndroid();
@@ -456,6 +470,25 @@ export function LibraryView({
               </button>
             )}
 
+            {isAndroid && linkedFolder?.linked && onRefreshLinkedFolder && (
+              <button
+                type="button"
+                className="btn-icon"
+                disabled={scanningFolder || Boolean(importingLabel)}
+                onClick={() => {
+                  triggerHaptic(hapticsEnabled, 6);
+                  void onRefreshLinkedFolder();
+                }}
+                aria-label={t.romFolder.refreshAria}
+                title={t.romFolder.refreshAria}
+              >
+                <RefreshCw
+                  size={17}
+                  className={scanningFolder ? 'is-spinning' : ''}
+                />
+              </button>
+            )}
+
             {roms.length >= 2 && (
               <button
                 type="button"
@@ -594,6 +627,21 @@ export function LibraryView({
                 )}
               </button>
 
+              {isAndroid && onPickLinkedRomFolder && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={scanningFolder || Boolean(importingLabel)}
+                  onClick={() => {
+                    triggerHaptic(hapticsEnabled, 8);
+                    void onPickLinkedRomFolder();
+                  }}
+                >
+                  <FolderOpen size={17} />
+                  <span>{t.romFolder.linkBtn}</span>
+                </button>
+              )}
+
               {onOpenFaq && (
                 <button
                   type="button"
@@ -605,6 +653,59 @@ export function LibraryView({
                 </button>
               )}
             </div>
+
+            {!__SEROM_ANDROID__ &&
+              !isAndroid &&
+              onLaunchWebDemo &&
+              WEB_DEMO_GAMES.length > 0 && (
+                <div className="web-demos-block">
+                  <div className="web-demos-head">
+                    <strong>{t.webDemos.title}</strong>
+                    <span>{t.webDemos.subtitle}</span>
+                  </div>
+                  <div className="web-demos-grid">
+                    {WEB_DEMO_GAMES.map((demo) => {
+                      const spec = CONSOLES[demo.consoleId];
+                      const tag =
+                        demo.id === 'tobu-tobu-girl-dx'
+                          ? t.webDemos.tobuTag
+                          : t.webDemos.glaciaTag;
+                      return (
+                        <button
+                          key={demo.id}
+                          type="button"
+                          className="web-demo-card"
+                          disabled={Boolean(importingLabel)}
+                          onClick={() => {
+                            triggerHaptic(hapticsEnabled, 8);
+                            void onLaunchWebDemo(demo);
+                          }}
+                        >
+                          <div className="web-demo-card-top">
+                            <span className="web-demo-console-pill">
+                              <span
+                                className="game-console-dot"
+                                style={{ background: spec.accentColor }}
+                                aria-hidden="true"
+                              />
+                              {spec.shortName}
+                            </span>
+                            <span className="web-demo-license">
+                              {demo.licenseLabel}
+                            </span>
+                          </div>
+                          <div className="web-demo-title">{demo.title}</div>
+                          <div className="web-demo-tag">{tag}</div>
+                          <span className="web-demo-cta">
+                            <Play size={13} fill="currentColor" />
+                            <span>{t.webDemos.playBtn}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
             <ol className="empty-onboarding-strip" aria-label={t.v110.emptyStepsTitle}>
               <li>

@@ -35,6 +35,12 @@ const SUPPORTED_EXTENSIONS: Record<string, ConsoleId> = {
   '.z64': 'n64',
   '.n64': 'n64',
   '.v64': 'n64',
+  '.chd': 'ps1',
+  '.pbp': 'ps1',
+  '.cue': 'ps1',
+  '.m3u': 'ps1',
+  '.iso': 'psp',
+  '.cso': 'psp',
 };
 
 /** Plafonds de sécurité anti-bombe d'archive par console */
@@ -48,6 +54,8 @@ export const MAX_ROM_BYTES_BY_CONSOLE: Record<ConsoleId, number> = {
   md: 16 * 1024 * 1024, // 16 Mo
   gg: 8 * 1024 * 1024, // 8 Mo
   n64: 128 * 1024 * 1024, // 128 Mo
+  ps1: 4 * 1024 * 1024 * 1024, // 4 Go (PBP / CHD multi-disques)
+  psp: 4 * 1024 * 1024 * 1024, // 4 Go (ISO / CSO / CHD / PBP)
 };
 
 const MAX_IMPORT_ARCHIVE_BYTES = 512 * 1024 * 1024;
@@ -414,7 +422,7 @@ export function detectConsoleFromFileName(fileName: string): ConsoleId | null {
 /** Nettoie un nom de fichier ROM (retire l'extension et les balises de région/version entre crochets) */
 export function cleanRomTitle(fileName: string): string {
   const withoutExt = fileName.replace(
-    /\.(gb|gbc|gba|nds|nes|sfc|smc|md|gen|smd|gg|z64|n64|v64|zip|7z)$/i,
+    /\.(gb|gbc|gba|nds|nes|sfc|smc|md|gen|smd|gg|z64|n64|v64|chd|pbp|cue|m3u|iso|cso|zip|7z)$/i,
     ''
   );
   const cleaned = withoutExt
@@ -748,10 +756,19 @@ export async function parseImportedRomFile(file: File): Promise<ParsedRomFile> {
         `Aucune cartouche compatible trouvée dans l'archive « ${file.name} ».`
       );
     }
-    if (extracted.consoleId === 'n64' && !isNativeAndroid()) {
+    if (
+      (extracted.consoleId === 'n64' ||
+        extracted.consoleId === 'ps1' ||
+        extracted.consoleId === 'psp') &&
+      !isNativeAndroid()
+    ) {
       throw new AndroidOnlyConsoleError(
-        'n64',
-        "Les cartouches Nintendo 64 nécessitent le moteur natif 60 ips de l'application Android SéROM."
+        extracted.consoleId,
+        extracted.consoleId === 'psp'
+          ? "Les jeux PSP nécessitent le moteur natif OpenGL ES 3 de l'application Android SéROM."
+          : extracted.consoleId === 'ps1'
+            ? "Les jeux PlayStation 1 nécessitent le moteur natif ARM64 de l'application Android SéROM."
+            : "Les cartouches Nintendo 64 nécessitent le moteur natif 60 ips de l'application Android SéROM."
       );
     }
     validateRomBinary(extracted.consoleId, extracted.romData, extracted.fileName);
@@ -777,10 +794,19 @@ export async function parseImportedRomFile(file: File): Promise<ParsedRomFile> {
         `Aucune cartouche compatible trouvée dans l'archive « ${file.name} ».`
       );
     }
-    if (extracted.consoleId === 'n64' && !isNativeAndroid()) {
+    if (
+      (extracted.consoleId === 'n64' ||
+        extracted.consoleId === 'ps1' ||
+        extracted.consoleId === 'psp') &&
+      !isNativeAndroid()
+    ) {
       throw new AndroidOnlyConsoleError(
-        'n64',
-        "Les cartouches Nintendo 64 nécessitent le moteur natif 60 ips de l'application Android SéROM."
+        extracted.consoleId,
+        extracted.consoleId === 'psp'
+          ? "Les jeux PSP nécessitent le moteur natif OpenGL ES 3 de l'application Android SéROM."
+          : extracted.consoleId === 'ps1'
+            ? "Les jeux PlayStation 1 nécessitent le moteur natif ARM64 de l'application Android SéROM."
+            : "Les cartouches Nintendo 64 nécessitent le moteur natif 60 ips de l'application Android SéROM."
       );
     }
     validateRomBinary(extracted.consoleId, extracted.romData, extracted.fileName);
@@ -800,10 +826,17 @@ export async function parseImportedRomFile(file: File): Promise<ParsedRomFile> {
       `Format non reconnu pour « ${file.name} ». Consultez Réglages → Consoles pour les formats acceptés.`
     );
   }
-  if (consoleId === 'n64' && !isNativeAndroid()) {
+  if (
+    (consoleId === 'n64' || consoleId === 'ps1' || consoleId === 'psp') &&
+    !isNativeAndroid()
+  ) {
     throw new AndroidOnlyConsoleError(
-      'n64',
-      "Les cartouches Nintendo 64 (.z64 / .n64 / .v64) nécessitent le moteur natif 60 ips de l'application Android SéROM."
+      consoleId,
+      consoleId === 'psp'
+        ? "Les jeux PSP (.iso / .cso / .chd / .pbp) nécessitent le moteur natif OpenGL ES 3 de l'application Android SéROM."
+        : consoleId === 'ps1'
+          ? "Les jeux PlayStation 1 (.chd / .pbp / .cue / .m3u) nécessitent le moteur natif ARM64 de l'application Android SéROM."
+          : "Les cartouches Nintendo 64 (.z64 / .n64 / .v64) nécessitent le moteur natif 60 ips de l'application Android SéROM."
     );
   }
 
@@ -825,32 +858,6 @@ export async function parseImportedRomFile(file: File): Promise<ParsedRomFile> {
     romData: buffer,
     accentHue: computeTitleHue(title),
   };
-}
-
-export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} o`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} Ko`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
-}
-
-export function formatDuration(totalSeconds: number): string {
-  if (totalSeconds < 60) return 'Nouveau';
-  const minutes = Math.floor(totalSeconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const remMin = minutes % 60;
-  return remMin > 0 ? `${hours} h ${remMin}` : `${hours} h`;
-}
-
-export function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**

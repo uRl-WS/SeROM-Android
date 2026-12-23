@@ -17,6 +17,8 @@ const LIBRETRO_REPO_BY_CONSOLE: Record<ConsoleId, string> = {
   md: 'Sega_-_Mega_Drive_-_Genesis',
   gg: 'Sega_-_Game_Gear',
   n64: 'Nintendo_-_Nintendo_64',
+  ps1: 'Sony_-_PlayStation',
+  psp: 'Sony_-_PlayStation_Portable',
 };
 
 const inFlightIndexFetches = new Map<ConsoleId, Promise<string[]>>();
@@ -39,7 +41,7 @@ function normalizeForMatch(input: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/\.(gb|gbc|gba|nds|nes|sfc|smc|md|gen|smd|gg|z64|n64|v64|png|zip|7z)$/i, '')
+    .replace(/\.(gb|gbc|gba|nds|nes|sfc|smc|md|gen|smd|gg|z64|n64|v64|chd|pbp|cue|m3u|iso|cso|png|zip|7z)$/i, '')
     .replace(/\([^)]*\)/g, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
@@ -136,6 +138,14 @@ async function loadBoxartIndex(consoleId: ConsoleId): Promise<string[]> {
   }
 }
 
+/** Détecte les jetons numériques / chiffres romains d'épisode (ex. 2, 3, 64, ii, vii, viii, ix) */
+const SEQUEL_TOKEN_REGEX =
+  /^(?:\d+|i|ii|iii|iv|v|vi|vii|viii|ix|x|xi|xii|xiii|xiv|xv)$/;
+
+function isSequelToken(token: string): boolean {
+  return SEQUEL_TOKEN_REGEX.test(token);
+}
+
 /** Retourne les meilleurs noms de fichiers .png dans l'index libretro pour un titre donné */
 function findTopMatchesInIndex(
   queries: string[],
@@ -161,18 +171,25 @@ function findTopMatchesInIndex(
       let score = 0;
 
       if (normCand === q) {
-        score = 1.0;
+        // Une correspondance exacte domine toujours toute correspondance partielle
+        score = 1.25;
       } else {
         const qTokens = tokenize(q);
         if (qTokens.length === 0) continue;
 
         let matched = 0;
+        let sequelMismatch = false;
         for (const qt of qTokens) {
           if (candSet.has(qt)) {
             matched += 1;
+          } else if (isSequelToken(qt)) {
+            // Un numéro d'épisode (ex. VIII vs VII, 2 vs 3) ne doit jamais matcher par préfixe
+            sequelMismatch = true;
           } else if (
             qt.length >= 4 &&
-            candTokens.some((ct) => ct.startsWith(qt) || qt.startsWith(ct))
+            candTokens.some(
+              (ct) => !isSequelToken(ct) && (ct.startsWith(qt) || qt.startsWith(ct))
+            )
           ) {
             matched += 0.7;
           }
@@ -184,9 +201,20 @@ function findTopMatchesInIndex(
         const precision = matched / Math.max(candTokens.length, 1);
         score = recall * 0.68 + precision * 0.32;
 
-        if (normCand.startsWith(q) || q.startsWith(normCand)) {
-          score += 0.14;
+        // Bonus préfixe uniquement sur frontière de mot entière (jamais "vii" dans "viii")
+        if (
+          normCand.startsWith(`${q} `) ||
+          q.startsWith(`${normCand} `)
+        ) {
+          score += 0.1;
         }
+
+        if (sequelMismatch) {
+          score -= 0.45;
+        }
+
+        // Un match flou reste toujours strictement inférieur à un match exact (1.25)
+        score = Math.min(score, 0.95);
       }
 
       const total = score + regionBonus(candidate);
@@ -329,7 +357,10 @@ export async function lookupRomCover(params: {
 
   // 1) Essai direct ultra-rapide si le nom de fichier suit déjà la nomenclature No-Intro
   const rawBase = sanitizeLibretroName(
-    fileName.replace(/\.(gb|gbc|gba|nds|nes|sfc|smc|md|gen|smd|gg|z64|n64|v64|zip|7z)$/i, '')
+    fileName.replace(
+      /\.(gb|gbc|gba|nds|nes|sfc|smc|md|gen|smd|gg|z64|n64|v64|chd|pbp|cue|m3u|zip|7z)$/i,
+      ''
+    )
   );
   if (rawBase && rawBase.includes('(')) {
     try {

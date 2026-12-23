@@ -11,6 +11,8 @@ import './styles/global.css';
 import './styles/library.css';
 import './styles/console.css';
 import './styles/landing.css';
+import './styles/skinsHub.css';
+import './styles/guides.css';
 import { App } from './App';
 import { isNativeAndroid } from './platform/nativeBridge';
 

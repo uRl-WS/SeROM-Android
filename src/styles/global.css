@@ -103,10 +103,6 @@ dialog.serom-dialog {
   -webkit-user-select: none;
 }
 
-dialog.serom-dialog.serom-dialog-fixed {
-  height: min(640px, 84dvh);
-}
-
 dialog.serom-dialog input,
 dialog.serom-dialog textarea {
   user-select: text;

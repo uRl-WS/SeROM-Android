@@ -9,6 +9,8 @@ package com.webspell.serom
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
+import android.view.InputDevice
+import android.view.KeyEvent
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.graphics.Insets
@@ -41,6 +43,39 @@ class MainActivity : BridgeActivity() {
         if (isDebuggable) {
             WebView.setWebContentsDebuggingEnabled(true)
         }
+    }
+
+    /**
+     * Empêche Android de convertir les boutons physiques non consommés d'une manette Bluetooth/USB
+     * (en particulier KEYCODE_BUTTON_B -> Retour système sur Switch/Xbox/PS) pendant une partie active.
+     * Appelé uniquement APRÈS que la WebView a reçu l'événement pour navigator.getGamepads().
+     */
+    private fun isPhysicalGamepadFallbackKey(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event == null) return false
+        if (KeyEvent.isGamepadButton(keyCode)) return true
+        val fromGamepad =
+            event.isFromSource(InputDevice.SOURCE_GAMEPAD) ||
+                event.isFromSource(InputDevice.SOURCE_JOYSTICK)
+        if (!fromGamepad) return false
+        return keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+            keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+            keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+            keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (SeromEmulatorPlugin.isSessionActive && isPhysicalGamepadFallbackKey(keyCode, event)) {
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (SeromEmulatorPlugin.isSessionActive && isPhysicalGamepadFallbackKey(keyCode, event)) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     /**

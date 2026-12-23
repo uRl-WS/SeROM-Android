@@ -1,0 +1,1095 @@
+diff --git a/libretrodroid/build.gradle b/libretrodroid/build.gradle
+index a64dea7..ed1a77a 100644
+--- a/libretrodroid/build.gradle
++++ b/libretrodroid/build.gradle
+@@ -6,8 +6,9 @@ group='com.github.Swordfish90'
+ 
+ android {
+     namespace = "com.swordfish.libretrodroid"
+-    compileSdkVersion 33
+-    buildToolsVersion "34.0.0"
++    compileSdkVersion 35
++    buildToolsVersion "35.0.1"
++    ndkVersion "27.3.13750724"
+ 
+ 
+     defaultConfig {
+@@ -19,6 +20,10 @@ android {
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         consumerProguardFiles 'consumer-rules.pro'
+ 
++        ndk {
++            abiFilters 'arm64-v8a'
++        }
++
+         externalNativeBuild {
+             cmake {
+                 // Available arguments are inside ${SDK}/cmake/.../android.toolchain.cmake file
+diff --git a/libretrodroid/src/main/cpp/CMakeLists.txt b/libretrodroid/src/main/cpp/CMakeLists.txt
+index 5a845df..af5e877 100644
+--- a/libretrodroid/src/main/cpp/CMakeLists.txt
++++ b/libretrodroid/src/main/cpp/CMakeLists.txt
+@@ -78,6 +78,7 @@ add_library(libretrodroid SHARED
+         errorcodes.cpp
+         vfs/vfs.h
+         vfs/vfs.cpp
++        vfs/vfsinterfacenegotiation.h
+         vfs/vfsfile.h
+         vfs/vfsfile.cpp
+         vfs/fdwrapper.h
+diff --git a/libretrodroid/src/main/cpp/environment.cpp b/libretrodroid/src/main/cpp/environment.cpp
+index 941de81..113cdbc 100644
+--- a/libretrodroid/src/main/cpp/environment.cpp
++++ b/libretrodroid/src/main/cpp/environment.cpp
+@@ -28,6 +28,7 @@
+ #include "../../libretro-common/include/libretro.h"
+ #include "log.h"
+ #include "environment.h"
++#include "vfs/vfsinterfacenegotiation.h"
+ #include "vfs/vfs.h"
+ #include "microphone/microphoneinterface.h"
+ 
+@@ -160,13 +161,12 @@ bool Environment::environment_handle_set_hw_render(struct retro_hw_render_callba
+ }
+ 
+ bool Environment::environment_handle_get_vfs_interface(struct retro_vfs_interface_info* vfsInterfaceInfo) {
+-    if (!useVirtualFileSystem) {
+-        return false;
+-    }
+-
+-    vfsInterfaceInfo->required_interface_version = libretrodroid::VFS::SUPPORTED_VERSION;
+-    vfsInterfaceInfo->iface = libretrodroid::VFS::getInterface();
+-    return true;
++    return libretrodroid::negotiateVFSInterface(
++        vfsInterfaceInfo,
++        useVirtualFileSystem,
++        libretrodroid::VFS::SUPPORTED_VERSION,
++        libretrodroid::VFS::getInterface()
++    );
+ }
+ 
+ bool Environment::environment_handle_get_microphone_interface(struct retro_microphone_interface* microphone_interface) {
+diff --git a/libretrodroid/src/main/cpp/libretrodroid.cpp b/libretrodroid/src/main/cpp/libretrodroid.cpp
+index 60640c4..66ed827 100644
+--- a/libretrodroid/src/main/cpp/libretrodroid.cpp
++++ b/libretrodroid/src/main/cpp/libretrodroid.cpp
+@@ -96,6 +96,7 @@ void LibretroDroid::resetGlobalVariables() {
+     fpsSync = nullptr;
+     input = nullptr;
+     rumble = nullptr;
++    subScreenRects.clear();
+ }
+ 
+ int LibretroDroid::availableDisks() {
+@@ -217,6 +218,9 @@ void LibretroDroid::onSurfaceCreated() {
+     );
+ 
+     video = std::unique_ptr<Video>(newVideo);
++    if (!subScreenRects.empty()) {
++        video->setSubScreens(subScreenRects);
++    }
+ 
+     if (Environment::getInstance().getHwContextReset() != nullptr) {
+         Environment::getInstance().getHwContextReset()();
+@@ -421,6 +425,7 @@ void LibretroDroid::destroy() {
+     rumble = nullptr;
+     fpsSync = nullptr;
+     audio = nullptr;
++    subScreenRects.clear();
+ 
+     Environment::getInstance().deinitialize();
+     VFS::getInstance().deinitialize();
+@@ -643,6 +648,14 @@ void LibretroDroid::setViewport(Rect viewportRect) {
+     }
+ }
+ 
++void LibretroDroid::setSubScreenRects(std::vector<Video::SubScreenRect> rects) {
++    this->subScreenRects = rects;
++
++    if (video != nullptr) {
++        video->setSubScreens(std::move(rects));
++    }
++}
++
+ void LibretroDroid::setViewportAlignment(unsigned int viewportAlignment) {
+     this-> viewportAlignment = viewportAlignment;
+ 
+diff --git a/libretrodroid/src/main/cpp/libretrodroid.h b/libretrodroid/src/main/cpp/libretrodroid.h
+index b507aee..e66077e 100644
+--- a/libretrodroid/src/main/cpp/libretrodroid.h
++++ b/libretrodroid/src/main/cpp/libretrodroid.h
+@@ -59,6 +59,7 @@ public:
+     void operator=(LibretroDroid const&) = delete;
+ 
+     void setViewport(Rect viewportRect);
++    void setSubScreenRects(std::vector<Video::SubScreenRect> rects);
+ 
+ private:
+     LibretroDroid() {}
+@@ -166,6 +167,7 @@ private:
+     };
+ 
+     Rect viewportRect = Rect(0.0F, 0.0F, 1.0F, 1.0F);
++    std::vector<Video::SubScreenRect> subScreenRects;
+     unsigned int viewportAlignment = V_ALIGN_CENTER;
+     float screenRefreshRate = 60.0;
+     int openglESVersion = 2;
+diff --git a/libretrodroid/src/main/cpp/libretrodroidjni.cpp b/libretrodroid/src/main/cpp/libretrodroidjni.cpp
+index 2ec15cf..49c699d 100644
+--- a/libretrodroid/src/main/cpp/libretrodroidjni.cpp
++++ b/libretrodroid/src/main/cpp/libretrodroidjni.cpp
+@@ -591,6 +591,39 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setViewpor
+     LibretroDroid::getInstance().setViewport(Rect(x, y, width, height));
+ }
+ 
++JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setSubScreenRects(
++    JNIEnv* env,
++    jclass obj,
++    jfloatArray rectsArray
++) {
++    std::vector<Video::SubScreenRect> rects;
++    if (rectsArray != nullptr) {
++        jsize len = env->GetArrayLength(rectsArray);
++        if (len >= 8 && (len % 8) == 0) {
++            jfloat* raw = env->GetFloatArrayElements(rectsArray, nullptr);
++            if (raw != nullptr) {
++                int count = len / 8;
++                rects.reserve(count);
++                for (int i = 0; i < count; ++i) {
++                    int o = i * 8;
++                    rects.push_back(Video::SubScreenRect {
++                        raw[o],
++                        raw[o + 1],
++                        raw[o + 2],
++                        raw[o + 3],
++                        raw[o + 4],
++                        raw[o + 5],
++                        raw[o + 6],
++                        raw[o + 7]
++                    });
++                }
++                env->ReleaseFloatArrayElements(rectsArray, raw, JNI_ABORT);
++            }
++        }
++    }
++    LibretroDroid::getInstance().setSubScreenRects(std::move(rects));
++}
++
+ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setViewportAlignment(
+         JNIEnv* env,
+         jclass obj,
+diff --git a/libretrodroid/src/main/cpp/rumble.h b/libretrodroid/src/main/cpp/rumble.h
+index 354ec2f..0192dbd 100644
+--- a/libretrodroid/src/main/cpp/rumble.h
++++ b/libretrodroid/src/main/cpp/rumble.h
+@@ -19,6 +19,7 @@
+ #define LIBRETRODROID_RUMBLE_H
+ 
+ #include <array>
++#include <functional>
+ 
+ #include "rumblestate.h"
+ 
+diff --git a/libretrodroid/src/main/cpp/utils/javautils.h b/libretrodroid/src/main/cpp/utils/javautils.h
+index 3ff492a..91b0bb9 100644
+--- a/libretrodroid/src/main/cpp/utils/javautils.h
++++ b/libretrodroid/src/main/cpp/utils/javautils.h
+@@ -18,6 +18,7 @@
+ #ifndef LIBRETRODROID_JAVAUTILS_H
+ #define LIBRETRODROID_JAVAUTILS_H
+ 
++#include <functional>
+ #include "unordered_map"
+ #include "string"
+ 
+diff --git a/libretrodroid/src/main/cpp/utils/utils.cpp b/libretrodroid/src/main/cpp/utils/utils.cpp
+index 16be515..f3eda12 100644
+--- a/libretrodroid/src/main/cpp/utils/utils.cpp
++++ b/libretrodroid/src/main/cpp/utils/utils.cpp
+@@ -42,7 +42,7 @@ Utils::ReadResult Utils::readFileAsBytes(const int fileDescriptor) {
+ 
+     char* bytes = new char[size];
+     fread(bytes, sizeof(char), size, file);
+-    close(fileDescriptor);
++    fclose(file);
+     return ReadResult { size, bytes };
+ }
+ 
+diff --git a/libretrodroid/src/main/cpp/vfs/vfs.cpp b/libretrodroid/src/main/cpp/vfs/vfs.cpp
+index 493c5cd..c1fadde 100644
+--- a/libretrodroid/src/main/cpp/vfs/vfs.cpp
++++ b/libretrodroid/src/main/cpp/vfs/vfs.cpp
+@@ -17,8 +17,14 @@
+ 
+ #include "vfs.h"
+ 
+-#include <unistd.h>
++#include <algorithm>
++#include <cerrno>
++#include <cstddef>
++#include <cstring>
+ #include <optional>
++#include <strings.h>
++#include <sys/stat.h>
++#include <unistd.h>
+ 
+ #include "vfs/vfs_implementation.h"
+ #include "../log.h"
+@@ -26,8 +32,83 @@
+ 
+ namespace libretrodroid {
+ 
++namespace {
++
++const char* stripLeadingRelativePrefix(const char* p) {
++    while (p != nullptr) {
++        if (p[0] == '.' && (p[1] == '/' || p[1] == '\\')) {
++            p += 2;
++        } else if (p[0] == '/' || p[0] == '\\') {
++            p += 1;
++        } else {
++            break;
++        }
++    }
++    return p;
++}
++
++const char* extractBaseName(const char* p) {
++    if (p == nullptr) return "";
++    const char* lastSlash = std::strrchr(p, '/');
++    const char* lastBackslash = std::strrchr(p, '\\');
++    const char* sep = lastSlash > lastBackslash ? lastSlash : lastBackslash;
++    return sep != nullptr ? sep + 1 : p;
++}
++
++bool isAndroidSystemAbsolutePath(const char* p) {
++    if (p == nullptr) return false;
++    return std::strncmp(p, "/data/", 6) == 0
++        || std::strncmp(p, "/storage/", 9) == 0
++        || std::strncmp(p, "/mnt/", 5) == 0
++        || std::strncmp(p, "/sdcard/", 8) == 0
++        || std::strncmp(p, "/system/", 8) == 0
++        || std::strncmp(p, "/vendor/", 8) == 0
++        || std::strncmp(p, "/proc/", 6) == 0;
++}
++
++ssize_t preadFull(int fd, uint8_t* dst, size_t count, int64_t offset) {
++    size_t total = 0;
++    while (total < count) {
++        ssize_t n = ::pread(fd, dst + total, count - total, static_cast<off_t>(offset + total));
++        if (n < 0) {
++            if (errno == EINTR) continue;
++            return total > 0 ? static_cast<ssize_t>(total) : -1;
++        }
++        if (n == 0) break;
++        total += static_cast<size_t>(n);
++    }
++    return static_cast<ssize_t>(total);
++}
++
++} // namespace
++
++std::shared_ptr<VFS::VirtualStream> VFS::findVirtualStream(struct retro_vfs_file_handle *stream) {
++    if (stream == nullptr) return nullptr;
++    std::lock_guard<std::mutex> lock(streamsMutex);
++    auto it = virtualStreams.find(stream);
++    return it != virtualStreams.end() ? it->second : nullptr;
++}
++
++bool VFS::closeVirtualStream(struct retro_vfs_file_handle *stream) {
++    if (stream == nullptr) return false;
++    std::shared_ptr<VirtualStream> owned;
++    {
++        std::lock_guard<std::mutex> lock(streamsMutex);
++        auto it = virtualStreams.find(stream);
++        if (it == virtualStreams.end()) {
++            return false;
++        }
++        owned = std::move(it->second);
++        virtualStreams.erase(it);
++    }
++    return true;
++}
++
+ const char *VFS::path(struct retro_vfs_file_handle* stream) {
+     LOGV("VFS Calling path");
++    if (auto vs = VFS::getInstance().findVirtualStream(stream)) {
++        return vs->origPath.c_str();
++    }
+     return retro_vfs_file_get_path_impl(stream);
+ }
+ 
+@@ -43,36 +124,131 @@ struct retro_vfs_file_handle* VFS::open(const char* path, unsigned int mode, uns
+ 
+ int VFS::close(struct retro_vfs_file_handle *stream) {
+     LOGV("VFS Calling close");
++    if (VFS::getInstance().closeVirtualStream(stream)) {
++        return 0;
++    }
+     return retro_vfs_file_close_impl(stream);
+ }
+ 
+ int64_t VFS::size(struct retro_vfs_file_handle *stream) {
+     LOGV("VFS Calling size");
++    if (auto vs = VFS::getInstance().findVirtualStream(stream)) {
++        return vs->size;
++    }
+     return retro_vfs_file_size_impl(stream);
+ }
+ 
+ int64_t VFS::tell(struct retro_vfs_file_handle *stream) {
+     LOGV("VFS Calling tell");
++    if (auto vs = VFS::getInstance().findVirtualStream(stream)) {
++        std::lock_guard<std::mutex> ioLock(vs->ioMutex);
++        return vs->offset;
++    }
+     return retro_vfs_file_tell_impl(stream);
+ }
+ 
+ int64_t VFS::seek(struct retro_vfs_file_handle *stream, int64_t offset, int seek_position) {
+     LOGV("VFS Calling seek");
++    if (auto vs = VFS::getInstance().findVirtualStream(stream)) {
++        std::lock_guard<std::mutex> ioLock(vs->ioMutex);
++        int64_t target = vs->offset;
++        switch (seek_position) {
++            case RETRO_VFS_SEEK_POSITION_START:
++                target = offset;
++                break;
++            case RETRO_VFS_SEEK_POSITION_CURRENT:
++                target = vs->offset + offset;
++                break;
++            case RETRO_VFS_SEEK_POSITION_END:
++                target = vs->size + offset;
++                break;
++            default:
++                return -1;
++        }
++        if (target < 0) {
++            return -1;
++        }
++        vs->offset = target;
++        // Conforme à la spécification Libretro VFS (retro_vfs_seek_t) : 0 en succès, -1 en erreur
++        return 0;
++    }
+     return retro_vfs_file_seek_impl(stream, offset, seek_position);
+ }
+ 
+ int64_t VFS::read(struct retro_vfs_file_handle *stream, void *s, uint64_t len) {
+     LOGV("VFS Calling read");
++    if (auto vs = VFS::getInstance().findVirtualStream(stream)) {
++        if (s == nullptr) return -1;
++        if (len == 0) return 0;
++
++        std::lock_guard<std::mutex> ioLock(vs->ioMutex);
++        if (vs->offset < 0 || vs->offset >= vs->size) {
++            return 0;
++        }
++
++        const int rawFd = vs->fd ? vs->fd->getFD() : -1;
++        if (rawFd < 0) return -1;
++
++        const uint64_t remainingFile = static_cast<uint64_t>(vs->size - vs->offset);
++        const size_t toRead = static_cast<size_t>(std::min<uint64_t>(len, remainingFile));
++        auto* out = static_cast<uint8_t*>(s);
++
++        // Grandes lectures : accès direct pread sans polluer le cache read-ahead
++        if (toRead >= READ_AHEAD_BYTES) {
++            ssize_t n = preadFull(rawFd, out, toRead, vs->offset);
++            if (n < 0) return -1;
++            vs->offset += n;
++            return static_cast<int64_t>(n);
++        }
++
++        // Petites lectures (.cue/.m3u/secteurs CD-ROM 2352 o) : servies depuis le tampon 64 Ko
++        size_t copied = 0;
++        while (copied < toRead) {
++            const int64_t curPos = vs->offset;
++            const bool cacheHit = vs->cacheStart >= 0
++                && curPos >= vs->cacheStart
++                && curPos < vs->cacheStart + static_cast<int64_t>(vs->cacheLen);
++
++            if (!cacheHit) {
++                const size_t availFromPos = static_cast<size_t>(
++                    std::min<uint64_t>(READ_AHEAD_BYTES, static_cast<uint64_t>(vs->size - curPos))
++                );
++                ssize_t filled = preadFull(rawFd, vs->cache.data(), availFromPos, curPos);
++                if (filled < 0) {
++                    return copied > 0 ? static_cast<int64_t>(copied) : -1;
++                }
++                if (filled == 0) {
++                    break;
++                }
++                vs->cacheStart = curPos;
++                vs->cacheLen = static_cast<size_t>(filled);
++            }
++
++            const size_t offsetInCache = static_cast<size_t>(curPos - vs->cacheStart);
++            const size_t chunk = std::min(toRead - copied, vs->cacheLen - offsetInCache);
++            std::memcpy(out + copied, vs->cache.data() + offsetInCache, chunk);
++            copied += chunk;
++            vs->offset += static_cast<int64_t>(chunk);
++        }
++
++        return static_cast<int64_t>(copied);
++    }
+     return retro_vfs_file_read_impl(stream, s, len);
+ }
+ 
+ int64_t VFS::write(struct retro_vfs_file_handle *stream, const void *s, uint64_t len) {
+     LOGV("VFS Calling write");
++    if (VFS::getInstance().findVirtualStream(stream)) {
++        return -1;
++    }
+     return retro_vfs_file_write_impl(stream, s, len);
+ }
+ 
+ int VFS::flush(struct retro_vfs_file_handle *stream) {
+     LOGV("VFS Calling flush");
++    if (VFS::getInstance().findVirtualStream(stream)) {
++        return 0;
++    }
+     return retro_vfs_file_flush_impl(stream);
+ }
+ 
+@@ -88,11 +264,100 @@ int VFS::rename(const char *old_path, const char *new_path) {
+ 
+ int64_t VFS::truncate(struct retro_vfs_file_handle* stream, int64_t length) {
+     LOGV("VFS Calling truncate");
++    if (VFS::getInstance().findVirtualStream(stream)) {
++        return -1;
++    }
+     return retro_vfs_file_truncate_impl(stream, length);
+ }
+ 
++int VFS::stat(const char *path, int32_t *size) {
++    LOGV("VFS Calling stat: %s", path);
++
++    int64_t virtualSize = 0;
++    int virtualResult = VFS::getInstance().virtualStat(path, &virtualSize);
++    if (virtualResult != 0) {
++        if (size != nullptr) {
++            *size = static_cast<int32_t>(
++                std::min<int64_t>(virtualSize, static_cast<int64_t>(INT32_MAX))
++            );
++        }
++        return virtualResult;
++    }
++
++    return retro_vfs_stat_impl(path, size);
++}
++
++int VFS::mkdir(const char *dir) {
++    LOGV("VFS Calling mkdir: %s", dir);
++    return retro_vfs_mkdir_impl(dir);
++}
++
++struct retro_vfs_dir_handle* VFS::opendir(const char *dir, bool include_hidden) {
++    LOGV("VFS Calling opendir: %s", dir);
++    return retro_vfs_opendir_impl(dir, include_hidden);
++}
++
++bool VFS::readdir(struct retro_vfs_dir_handle *dirstream) {
++    LOGV("VFS Calling readdir");
++    return retro_vfs_readdir_impl(dirstream);
++}
++
++const char* VFS::direntGetName(struct retro_vfs_dir_handle *dirstream) {
++    LOGV("VFS Calling dirent_get_name");
++    return retro_vfs_dirent_get_name_impl(dirstream);
++}
++
++bool VFS::direntIsDir(struct retro_vfs_dir_handle *dirstream) {
++    LOGV("VFS Calling dirent_is_dir");
++    return retro_vfs_dirent_is_dir_impl(dirstream);
++}
++
++int VFS::closedir(struct retro_vfs_dir_handle *dirstream) {
++    LOGV("VFS Calling closedir");
++    return retro_vfs_closedir_impl(dirstream);
++}
++
++int VFS::stat64(const char *path, int64_t *size) {
++    LOGV("VFS Calling stat_64: %s", path);
++
++    int virtualResult = VFS::getInstance().virtualStat(path, size);
++    if (virtualResult != 0) {
++        return virtualResult;
++    }
++
++    if (path == nullptr || *path == '\0') {
++        return 0;
++    }
++
++    struct stat statBuffer {};
++    if (::stat(path, &statBuffer) < 0) {
++        return 0;
++    }
++
++    if (size != nullptr) {
++        *size = static_cast<int64_t>(statBuffer.st_size);
++    }
++
++    int result = RETRO_VFS_STAT_IS_VALID;
++    if (S_ISDIR(statBuffer.st_mode)) {
++        result |= RETRO_VFS_STAT_IS_DIRECTORY;
++    }
++    if (S_ISCHR(statBuffer.st_mode)) {
++        result |= RETRO_VFS_STAT_IS_CHARACTER_SPECIAL;
++    }
++    return result;
++}
++
+ retro_vfs_interface * VFS::getInterface() {
+-    return new retro_vfs_interface {
++    using retro_vfs_stat_64_t = int (RETRO_CALLCONV *)(const char*, int64_t*);
++    struct retro_vfs_interface_v4 {
++        retro_vfs_interface v3;
++        retro_vfs_stat_64_t stat_64;
++    };
++    static_assert(offsetof(retro_vfs_interface_v4, stat_64) == sizeof(retro_vfs_interface));
++
++    static retro_vfs_interface_v4 interface {
++      {
+         /* Introduced in VFS API v1 */
+         &VFS::path,
+         &VFS::open,
+@@ -107,58 +372,173 @@ retro_vfs_interface * VFS::getInterface() {
+         &VFS::rename,
+ 
+         /* Introduced in VFS API v2 */
+-        &VFS::truncate
++        &VFS::truncate,
++
++        /* Introduced in VFS API v3 */
++        &VFS::stat,
++        &VFS::mkdir,
++        &VFS::opendir,
++        &VFS::readdir,
++        &VFS::direntGetName,
++        &VFS::direntIsDir,
++        &VFS::closedir
++      },
++
++        /* Introduced in VFS API v4 */
++        &VFS::stat64
+     };
++
++    return &interface.v3;
+ }
+ 
+ void VFS::initialize(std::vector<VFSFile> files) {
++    {
++        std::lock_guard<std::mutex> lock(streamsMutex);
++        virtualStreams.clear();
++    }
++    std::lock_guard<std::mutex> lock(filesMutex);
+     this->virtualFiles = std::move(files);
+ }
+ 
+ void VFS::deinitialize() {
++    {
++        std::lock_guard<std::mutex> lock(streamsMutex);
++        virtualStreams.clear();
++    }
++    std::lock_guard<std::mutex> lock(filesMutex);
+     virtualFiles.clear();
+ }
+ 
+ struct retro_vfs_file_handle* VFS::virtualOpen(const char *path, unsigned int mode, unsigned int hints) {
+-    LOGV("VFS Calling open: %s %i", path, mode);
++    LOGV("VFS Calling virtualOpen: %s %i", path, mode);
++
++    if (path == nullptr || *path == '\0') {
++        return nullptr;
++    }
++
++    // Les fichiers virtuels SAF sont ouverts en lecture seule
++    if ((mode & RETRO_VFS_FILE_ACCESS_WRITE) != 0) {
++        return nullptr;
++    }
++
++    std::shared_ptr<FDWrapper> sharedFd;
++    std::string virtualName;
++    {
++        std::lock_guard<std::mutex> lock(filesMutex);
++        VFSFile* virtualFile = findVirtualFile(path);
++        if (virtualFile == nullptr) {
++            return nullptr;
++        }
++        sharedFd = virtualFile->getSharedFD();
++        virtualName = virtualFile->getFileName();
++    }
+ 
+-    VFSFile* virtualFile = findVirtualFile(path);
++    const int rawFd = sharedFd ? sharedFd->getFD() : -1;
++    if (rawFd < 0) {
++        return nullptr;
++    }
+ 
+-    if (virtualFile == nullptr) {
++    struct stat statBuffer {};
++    if (::fstat(rawFd, &statBuffer) < 0) {
++        LOGE("VFS fstat failed for virtual file %s (errno=%d)", virtualName.c_str(), errno);
+         return nullptr;
+     }
+ 
+-    LOGD("VFS Performing virtual file open: %s", virtualFile->getFileName().data());
++    LOGD("VFS Performing virtual file open (pread): %s (%lld bytes)",
++         virtualName.c_str(),
++         static_cast<long long>(statBuffer.st_size));
+ 
+-    auto stream = new retro_vfs_file_handle;
++    auto vs = std::make_shared<VirtualStream>();
++    vs->fd = std::move(sharedFd);
++    vs->origPath = std::move(virtualName);
++    vs->size = static_cast<int64_t>(statBuffer.st_size);
++    vs->offset = 0;
++
++    auto* handle = reinterpret_cast<struct retro_vfs_file_handle*>(vs.get());
++    {
++        std::lock_guard<std::mutex> lock(streamsMutex);
++        virtualStreams.emplace(handle, std::move(vs));
++    }
+ 
+-    int duplicateFD = dup(virtualFile->getFD());
+-    FILE* file = fdopen(duplicateFD, "rb");
+-    size_t size = Utils::getFileSize(file);
++    return handle;
++}
+ 
+-    LOGV("VFS Virtual file size: %i", size);
++int VFS::virtualStat(const char *path, int64_t *size) {
++    if (path == nullptr || *path == '\0') {
++        return 0;
++    }
+ 
+-    stream->fd = duplicateFD;
+-    stream->hints = hints;
+-    stream->size = size;
+-    stream->buf = nullptr;
+-    stream->fp = file;
+-    stream->orig_path = strdup(virtualFile->getFileName().data());
+-    stream->mappos = 0;
+-    stream->mapsize = 0;
+-    stream->mapped = nullptr;
+-    stream->scheme = VFS_SCHEME_NONE;
++    std::shared_ptr<FDWrapper> sharedFd;
++    {
++        std::lock_guard<std::mutex> lock(filesMutex);
++        VFSFile *virtualFile = findVirtualFile(path);
++        if (virtualFile == nullptr) {
++            return 0;
++        }
++        sharedFd = virtualFile->getSharedFD();
++    }
+ 
+-    return stream;
++    const int rawFd = sharedFd ? sharedFd->getFD() : -1;
++    if (rawFd < 0) {
++        return 0;
++    }
++
++    struct stat statBuffer {};
++    if (::fstat(rawFd, &statBuffer) < 0) {
++        return 0;
++    }
++
++    if (size != nullptr) {
++        *size = static_cast<int64_t>(statBuffer.st_size);
++    }
++    return RETRO_VFS_STAT_IS_VALID;
+ }
+ 
+ VFSFile* VFS::findVirtualFile(const char *path) {
++    if (path == nullptr || *path == '\0') {
++        return nullptr;
++    }
++
++    // 1. Correspondance exacte
++    for (auto& virtualFile : virtualFiles) {
++        if (std::strcmp(path, virtualFile.getFileName().c_str()) == 0) {
++            return &virtualFile;
++        }
++    }
++
++    // Ne jamais intercepter par nom court un chemin système Android réel (BIOS, saves, cache)
++    if (isAndroidSystemAbsolutePath(path)) {
++        return nullptr;
++    }
++
++    // 2. Correspondance sans préfixe relatif ("./", "/")
++    const char* normalizedPath = stripLeadingRelativePrefix(path);
+     for (auto& virtualFile : virtualFiles) {
+-        if (strcmp(path, virtualFile.getFileName().data()) == 0) {
++        const char* normalizedVf = stripLeadingRelativePrefix(virtualFile.getFileName().c_str());
++        if (std::strcmp(normalizedPath, normalizedVf) == 0) {
+             return &virtualFile;
+         }
+     }
++
++    // 3. Correspondance exacte sur le nom de fichier final (chemins .cue / .m3u)
++    const char* targetBase = extractBaseName(path);
++    if (*targetBase != '\0') {
++        for (auto& virtualFile : virtualFiles) {
++            const char* vfBase = extractBaseName(virtualFile.getFileName().c_str());
++            if (std::strcmp(targetBase, vfBase) == 0) {
++                return &virtualFile;
++            }
++        }
++        // 4. Repli insensible à la casse sur le nom final (fichiers .cue Windows)
++        for (auto& virtualFile : virtualFiles) {
++            const char* vfBase = extractBaseName(virtualFile.getFileName().c_str());
++            if (::strcasecmp(targetBase, vfBase) == 0) {
++                return &virtualFile;
++            }
++        }
++    }
++
+     return nullptr;
+ }
+ 
+-} // namespace libretrodroid
+\ No newline at end of file
++} // namespace libretrodroid
+diff --git a/libretrodroid/src/main/cpp/vfs/vfs.h b/libretrodroid/src/main/cpp/vfs/vfs.h
+index d2be68c..77872bb 100644
+--- a/libretrodroid/src/main/cpp/vfs/vfs.h
++++ b/libretrodroid/src/main/cpp/vfs/vfs.h
+@@ -24,16 +24,20 @@
+ #include "vfs.h"
+ #include "vfsfile.h"
+ 
+-#include <vector>
+-#include <string>
++#include <array>
++#include <cstdint>
+ #include <memory>
++#include <mutex>
+ #include <optional>
++#include <string>
++#include <unordered_map>
++#include <vector>
+ 
+ namespace libretrodroid {
+ 
+ class VFS {
+ public:
+-    static const int SUPPORTED_VERSION = 2;
++    static constexpr uint32_t SUPPORTED_VERSION = 4;
+     static VFS& getInstance()
+     {
+         static VFS instance;
+@@ -47,9 +51,25 @@ public:
+     void deinitialize();
+ 
+ private:
++    static constexpr size_t READ_AHEAD_BYTES = 64 * 1024;
++
++    struct VirtualStream {
++        std::shared_ptr<FDWrapper> fd;
++        std::string origPath;
++        int64_t size = 0;
++        int64_t offset = 0;
++        std::mutex ioMutex;
++        std::array<uint8_t, READ_AHEAD_BYTES> cache {};
++        int64_t cacheStart = -1;
++        size_t cacheLen = 0;
++    };
++
+     VFS() {}
+ 
+     struct retro_vfs_file_handle* virtualOpen(const char *path, unsigned mode, unsigned hints);
++    int virtualStat(const char *path, int64_t *size);
++    std::shared_ptr<VirtualStream> findVirtualStream(struct retro_vfs_file_handle *stream);
++    bool closeVirtualStream(struct retro_vfs_file_handle *stream);
+ 
+     VFSFile* findVirtualFile(const char* path);
+ 
+@@ -69,9 +89,20 @@ public:
+ 
+     static int64_t truncate(struct retro_vfs_file_handle *stream, int64_t length);
+ 
++    static int stat(const char *path, int32_t *size);
++    static int mkdir(const char *dir);
++    static struct retro_vfs_dir_handle* opendir(const char *dir, bool include_hidden);
++    static bool readdir(struct retro_vfs_dir_handle *dirstream);
++    static const char* direntGetName(struct retro_vfs_dir_handle *dirstream);
++    static bool direntIsDir(struct retro_vfs_dir_handle *dirstream);
++    static int closedir(struct retro_vfs_dir_handle *dirstream);
++    static int stat64(const char *path, int64_t *size);
++
+ private:
++    std::mutex filesMutex;
+     std::vector<VFSFile> virtualFiles;
+-
++    std::mutex streamsMutex;
++    std::unordered_map<struct retro_vfs_file_handle*, std::shared_ptr<VirtualStream>> virtualStreams;
+ };
+ 
+ } // namespace libretrodroid
+diff --git a/libretrodroid/src/main/cpp/vfs/vfsfile.cpp b/libretrodroid/src/main/cpp/vfs/vfsfile.cpp
+index b698d17..913d0b4 100644
+--- a/libretrodroid/src/main/cpp/vfs/vfsfile.cpp
++++ b/libretrodroid/src/main/cpp/vfs/vfsfile.cpp
+@@ -22,7 +22,7 @@
+ 
+ libretrodroid::VFSFile::VFSFile(std::string path, const int fd)
+     : virtualPath(std::move(path))
+-    , fd(new FDWrapper(fd))
++    , fd(std::make_shared<FDWrapper>(fd))
+ { }
+ 
+ const std::string &libretrodroid::VFSFile::getFileName() const {
+@@ -32,3 +32,7 @@ const std::string &libretrodroid::VFSFile::getFileName() const {
+ int libretrodroid::VFSFile::getFD() const {
+     return fd->getFD();
+ }
++
++std::shared_ptr<libretrodroid::FDWrapper> libretrodroid::VFSFile::getSharedFD() const {
++    return fd;
++}
+diff --git a/libretrodroid/src/main/cpp/vfs/vfsfile.h b/libretrodroid/src/main/cpp/vfs/vfsfile.h
+index 20de7d0..d85ea22 100644
+--- a/libretrodroid/src/main/cpp/vfs/vfsfile.h
++++ b/libretrodroid/src/main/cpp/vfs/vfsfile.h
+@@ -18,6 +18,7 @@
+ #ifndef LIBRETRODROID_VFSFILE_H
+ #define LIBRETRODROID_VFSFILE_H
+ 
++#include <memory>
+ #include <string>
+ 
+ #include "fdwrapper.h"
+@@ -37,10 +38,11 @@ public:
+ 
+     const std::string& getFileName() const;
+     int getFD() const;
++    std::shared_ptr<FDWrapper> getSharedFD() const;
+ 
+ private:
+     std::string virtualPath;
+-    std::unique_ptr<FDWrapper> fd;
++    std::shared_ptr<FDWrapper> fd;
+ };
+ 
+ }
+diff --git a/libretrodroid/src/main/cpp/vfs/vfsinterfacenegotiation.h b/libretrodroid/src/main/cpp/vfs/vfsinterfacenegotiation.h
+new file mode 100644
+index 0000000..34fe8e5
+--- /dev/null
++++ b/libretrodroid/src/main/cpp/vfs/vfsinterfacenegotiation.h
+@@ -0,0 +1,42 @@
++/*
++ *     Copyright (C) 2026  Filippo Scognamiglio
++ *
++ *     This program is free software: you can redistribute it and/or modify
++ *     it under the terms of the GNU General Public License as published by
++ *     the Free Software Foundation, either version 3 of the License, or
++ *     (at your option) any later version.
++ *
++ *     This program is distributed in the hope that it will be useful,
++ *     but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *     GNU General Public License for more details.
++ *
++ *     You should have received a copy of the GNU General Public License
++ *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef LIBRETRODROID_VFS_INTERFACE_NEGOTIATION_H
++#define LIBRETRODROID_VFS_INTERFACE_NEGOTIATION_H
++
++#include "libretro.h"
++
++namespace libretrodroid {
++
++inline bool negotiateVFSInterface(
++    retro_vfs_interface_info *info,
++    bool enabled,
++    uint32_t supportedVersion,
++    retro_vfs_interface *interface
++) {
++    if (!enabled || info == nullptr || info->required_interface_version > supportedVersion) {
++        return false;
++    }
++
++    info->required_interface_version = supportedVersion;
++    info->iface = interface;
++    return true;
++}
++
++} // namespace libretrodroid
++
++#endif // LIBRETRODROID_VFS_INTERFACE_NEGOTIATION_H
+diff --git a/libretrodroid/src/main/cpp/video.cpp b/libretrodroid/src/main/cpp/video.cpp
+index a75dbaf..5e058c0 100644
+--- a/libretrodroid/src/main/cpp/video.cpp
++++ b/libretrodroid/src/main/cpp/video.cpp
+@@ -175,14 +175,6 @@ void Video::renderFrame() {
+ 
+         glUseProgram(shader.gProgram);
+ 
+-        auto vertices = isLastPass ? videoLayout.getForegroundVertices() : videoLayout.getFramebufferVertices();
+-        glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, vertices.data());
+-        glEnableVertexAttribArray(shader.gvPositionHandle);
+-
+-        auto coordinates = videoLayout.getTextureCoordinates();
+-        glVertexAttribPointer(shader.gvCoordinateHandle, 2, GL_FLOAT, GL_FALSE, 0, coordinates.data());
+-        glEnableVertexAttribArray(shader.gvCoordinateHandle);
+-
+         glActiveTexture(GL_TEXTURE0);
+         glBindTexture(GL_TEXTURE_2D, renderer->getTexture());
+         glUniform1i(shader.gTextureHandle, 0);
+@@ -197,10 +189,66 @@ void Video::renderFrame() {
+ 
+         glUniform1f(shader.gScreenDensityHandle, getScreenDensity());
+ 
+-        glDrawArrays(GL_TRIANGLES, 0, 6);
++        std::vector<SubScreenRect> activeSubScreens;
++        if (isLastPass) {
++            std::lock_guard<std::mutex> lock(subScreensMutex);
++            activeSubScreens = subScreens;
++        }
++
++        if (isLastPass && !activeSubScreens.empty()) {
++            for (const auto& sr : activeSubScreens) {
++                float x0 = sr.dstLeft * 2.0F - 1.0F;
++                float x1 = (sr.dstLeft + sr.dstWidth) * 2.0F - 1.0F;
++                float yTop = 1.0F - sr.dstTop * 2.0F;
++                float yBot = 1.0F - (sr.dstTop + sr.dstHeight) * 2.0F;
++
++                float u0 = sr.srcU0;
++                float u1 = sr.srcU1;
++                float tv0 = bottomLeftOrigin ? (1.0F - sr.srcV0) : sr.srcV0;
++                float tv1 = bottomLeftOrigin ? (1.0F - sr.srcV1) : sr.srcV1;
++
++                std::array<float, 12> subVerts = {
++                    x0, yTop,
++                    x0, yBot,
++                    x1, yTop,
++                    x1, yTop,
++                    x0, yBot,
++                    x1, yBot,
++                };
++                std::array<float, 12> subTex = {
++                    u0, tv0,
++                    u0, tv1,
++                    u1, tv0,
++                    u1, tv0,
++                    u0, tv1,
++                    u1, tv1,
++                };
++
++                glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, subVerts.data());
++                glEnableVertexAttribArray(shader.gvPositionHandle);
++
++                glVertexAttribPointer(shader.gvCoordinateHandle, 2, GL_FLOAT, GL_FALSE, 0, subTex.data());
++                glEnableVertexAttribArray(shader.gvCoordinateHandle);
++
++                glDrawArrays(GL_TRIANGLES, 0, 6);
++
++                glDisableVertexAttribArray(shader.gvPositionHandle);
++                glDisableVertexAttribArray(shader.gvCoordinateHandle);
++            }
++        } else {
++            auto vertices = isLastPass ? videoLayout.getForegroundVertices() : videoLayout.getFramebufferVertices();
++            glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, vertices.data());
++            glEnableVertexAttribArray(shader.gvPositionHandle);
+ 
+-        glDisableVertexAttribArray(shader.gvPositionHandle);
+-        glDisableVertexAttribArray(shader.gvCoordinateHandle);
++            auto coordinates = videoLayout.getTextureCoordinates();
++            glVertexAttribPointer(shader.gvCoordinateHandle, 2, GL_FLOAT, GL_FALSE, 0, coordinates.data());
++            glEnableVertexAttribArray(shader.gvCoordinateHandle);
++
++            glDrawArrays(GL_TRIANGLES, 0, 6);
++
++            glDisableVertexAttribArray(shader.gvPositionHandle);
++            glDisableVertexAttribArray(shader.gvCoordinateHandle);
++        }
+ 
+         if (shader.gPreviousPassTextureHandle != -1 && passData.texture.has_value()) {
+             glActiveTexture(GL_TEXTURE0 + 1);
+@@ -266,6 +314,7 @@ Video::Video(
+ ) :
+     requestedShaderConfig(std::move(shaderConfig)),
+     skipDuplicateFrames(skipDuplicateFrames),
++    bottomLeftOrigin(bottomLeftOrigin),
+     immersiveModeEnabled(immersiveModeEnabled),
+     immersiveMode(immersiveModeConfig),
+     videoLayout(bottomLeftOrigin, rotation, viewportRect, viewportAlignment) {
+@@ -289,6 +338,11 @@ void Video::updateShaderType(ShaderManager::Config shaderConfig) {
+     requestedShaderConfig = std::move(shaderConfig);
+ }
+ 
++void Video::setSubScreens(std::vector<SubScreenRect> rects) {
++    std::lock_guard<std::mutex> lock(subScreensMutex);
++    subScreens = std::move(rects);
++}
++
+ void Video::initializeRenderer(RenderingOptions renderingOptions) {
+     auto shaders = ShaderManager::getShader(requestedShaderConfig);
+ 
+diff --git a/libretrodroid/src/main/cpp/video.h b/libretrodroid/src/main/cpp/video.h
+index 05bd6b6..7a342b0 100644
+--- a/libretrodroid/src/main/cpp/video.h
++++ b/libretrodroid/src/main/cpp/video.h
+@@ -21,6 +21,8 @@
+ #include <GLES2/gl2.h>
+ #include <optional>
+ #include <array>
++#include <mutex>
++#include <vector>
+ 
+ #include "renderers/renderer.h"
+ #include "shadermanager.h"
+@@ -53,6 +55,17 @@ public:
+         GLint gTextureSizeHandle = 0;
+     };
+ 
++    struct SubScreenRect {
++        float dstLeft;
++        float dstTop;
++        float dstWidth;
++        float dstHeight;
++        float srcU0;
++        float srcV0;
++        float srcU1;
++        float srcV1;
++    };
++
+     Video(
+         RenderingOptions renderingOptions,
+         ShaderManager::Config shaderConfig,
+@@ -74,6 +87,7 @@ public:
+     void updateRendererSize(unsigned width, unsigned height);
+     void updateRotation(float rotation);
+     void updateShaderType(ShaderManager::Config shaderConfig);
++    void setSubScreens(std::vector<SubScreenRect> rects);
+ 
+     void renderFrame();
+ 
+@@ -104,8 +118,11 @@ private:
+ 
+     bool isDirty = false;
+     bool skipDuplicateFrames = false;
++    bool bottomLeftOrigin = false;
+ 
+     std::vector<ShaderChainEntry> shadersChain;
++    std::mutex subScreensMutex;
++    std::vector<SubScreenRect> subScreens;
+ 
+     bool immersiveModeEnabled = false;
+     ImmersiveMode immersiveMode;
+diff --git a/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java b/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
+index 50eafa1..aff84a8 100644
+--- a/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
++++ b/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
+@@ -114,6 +114,7 @@ public class LibretroDroid {
+     public static native void setAudioEnabled(boolean enabled);
+     public static native void setShaderConfig(GLRetroShader shader);
+     public static native void setViewport(float x, float y, float width, float height);
++    public static native void setSubScreenRects(float[] rects);
+     public static native void setViewportAlignment(int viewportAlignment);
+ 
+     public static native byte[] serializeState();

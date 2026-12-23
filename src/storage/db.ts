@@ -20,12 +20,17 @@ import type {
   CheatEntry,
   ConsoleControlLayout,
   ConsoleId,
+  GamepadConfig,
+  MegaDrivePadMode,
+  N64RenderMode,
   OrientationMode,
+  Ps1PadMode,
   RomMetadata,
   RomRecord,
   SaveStateEntry,
   ShellThemeId,
 } from '../types/serom';
+import { normalizeGamepadConfig } from '../utils/gamepadMapping';
 import { computeRomFingerprint, computeTitleHue } from '../utils/romParser';
 
 const DB_NAME = 'serom-vault-v1';
@@ -55,6 +60,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hideTouchOnGamepad: true,
   snapLayoutToGrid: false,
   showTouchHitboxes: false,
+  useImportedSkin: true,
 };
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -129,6 +135,76 @@ function runTx<T>(
 function stripRomData(record: RomRecord): RomMetadata {
   const { romData: _ignored, ...meta } = record;
   return meta;
+}
+
+/** Préférences et historique par jeu conservés par empreinte (`fp_...`) même après déliaison SAF ou retrait */
+interface PersistedRomProfile {
+  title: string;
+  isFavorite?: boolean;
+  preferredShell?: ShellThemeId;
+  megaDrivePadMode?: MegaDrivePadMode;
+  n64RenderMode?: N64RenderMode;
+  ps1PadMode?: Ps1PadMode;
+  coverDataUrl: string | null;
+  accentHue: number;
+  addedAt: number;
+  lastPlayedAt: number | null;
+  playTimeSeconds: number;
+}
+
+const ROM_PROFILE_KEY_PREFIX = 'rom-profile:';
+
+function romProfileKey(romId: string): string {
+  return `${ROM_PROFILE_KEY_PREFIX}${romId}`;
+}
+
+function extractRomProfile(record: RomMetadata): PersistedRomProfile {
+  return {
+    title: record.title,
+    isFavorite: record.isFavorite,
+    preferredShell: record.preferredShell,
+    megaDrivePadMode: record.megaDrivePadMode,
+    n64RenderMode: record.n64RenderMode,
+    ps1PadMode: record.ps1PadMode,
+    coverDataUrl: record.coverDataUrl,
+    accentHue: record.accentHue,
+    addedAt: record.addedAt,
+    lastPlayedAt: record.lastPlayedAt,
+    playTimeSeconds: record.playTimeSeconds,
+  };
+}
+
+async function archiveRomProfiles(
+  entries: { id: string; record: RomMetadata }[]
+): Promise<void> {
+  if (entries.length === 0) return;
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_META, 'readwrite');
+    const store = tx.objectStore(STORE_META);
+    for (const entry of entries) {
+      store.put({
+        key: romProfileKey(entry.id),
+        value: extractRomProfile(entry.record),
+      });
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () =>
+      reject(tx.error ?? new Error('Erreur archivage préférences jeu'));
+  });
+}
+
+async function loadRomProfile(
+  romId: string
+): Promise<PersistedRomProfile | null> {
+  const stored = await runTx<
+    { key: string; value: PersistedRomProfile } | undefined
+  >(STORE_META, 'readonly', (s) => s.get(romProfileKey(romId)));
+  return stored?.value ?? null;
+}
+
+async function deleteRomProfile(romId: string): Promise<void> {
+  await runTx(STORE_META, 'readwrite', (s) => s.delete(romProfileKey(romId)));
 }
 
 function sortRoms(items: RomMetadata[]): RomMetadata[] {
@@ -262,9 +338,10 @@ async function migrateIndexedDbSaves(
 export async function registerNativeRom(
   imported: NativeImportedRom
 ): Promise<ImportedRomResult> {
-  const [existing, existingStates] = await Promise.all([
+  const [existing, existingStates, archivedProfile] = await Promise.all([
     getRomRecord(imported.id),
     listSaveStates(imported.id),
+    loadRomProfile(imported.id),
   ]);
 
   let hasExistingSram = Boolean(imported.hasExistingSram);
@@ -279,27 +356,50 @@ export async function registerNativeRom(
     }
   }
 
+  const nextSource = imported.storageSource ?? existing?.storageSource ?? 'internal';
+  const preservedInternalPath =
+    existing &&
+    nextSource === 'saf' &&
+    existing.storageSource !== 'saf' &&
+    existing.nativePath &&
+    !existing.nativePath.startsWith('content://')
+      ? existing.nativePath
+      : nextSource === 'saf'
+        ? existing?.internalNativePath
+        : undefined;
+
   const record: RomRecord = existing
     ? {
         ...existing,
         fileName: imported.fileName,
         sizeBytes: imported.sizeBytes,
         nativePath: imported.nativePath,
+        internalNativePath: preservedInternalPath,
+        storageSource: nextSource,
+        companionFiles: imported.companionFiles,
         hasSram: existing.hasSram || hasExistingSram,
         sramUpdatedAt: existing.sramUpdatedAt ?? existingSramUpdatedAt,
       }
     : {
         id: imported.id,
-        title: imported.title,
+        title: archivedProfile?.title ?? imported.title,
         fileName: imported.fileName,
         consoleId: imported.consoleId,
         sizeBytes: imported.sizeBytes,
         nativePath: imported.nativePath,
-        accentHue: computeTitleHue(imported.title),
-        addedAt: Date.now(),
-        lastPlayedAt: null,
-        playTimeSeconds: 0,
-        coverDataUrl: null,
+        storageSource: imported.storageSource ?? 'internal',
+        companionFiles: imported.companionFiles,
+        accentHue:
+          archivedProfile?.accentHue ?? computeTitleHue(imported.title),
+        addedAt: archivedProfile?.addedAt ?? Date.now(),
+        lastPlayedAt: archivedProfile?.lastPlayedAt ?? null,
+        playTimeSeconds: archivedProfile?.playTimeSeconds ?? 0,
+        coverDataUrl: archivedProfile?.coverDataUrl ?? null,
+        isFavorite: archivedProfile?.isFavorite,
+        preferredShell: archivedProfile?.preferredShell,
+        megaDrivePadMode: archivedProfile?.megaDrivePadMode,
+        n64RenderMode: archivedProfile?.n64RenderMode,
+        ps1PadMode: archivedProfile?.ps1PadMode,
         hasSram: hasExistingSram,
         sramUpdatedAt: hasExistingSram
           ? (existingSramUpdatedAt ?? Date.now())
@@ -315,6 +415,229 @@ export async function registerNativeRom(
     restoredSaves: !existing && (hasExistingSram || existingStates.length > 0),
     alreadyInLibrary: Boolean(existing),
   };
+}
+
+export interface LinkedFolderSyncSummary {
+  roms: RomMetadata[];
+  newlyAdded: RomMetadata[];
+  addedCount: number;
+  removedCount: number;
+  restoredSavesCount: number;
+}
+
+/**
+ * Synchronise la collection locale avec le scan d'un dossier ROM SAF lié (sans copie) :
+ * - Ajoute les nouvelles ROMs trouvées (et rattache automatiquement leurs .sav / instantanés existants).
+ * - Met à jour l'URI `content://` des jeux déjà connus par empreinte en préservant jaquettes, favoris, temps de jeu et coques.
+ * - Retire les entrées SAF dont le fichier n'est plus dans le dossier (tout en conservant toutes les sauvegardes).
+ * - Ne touche jamais aux anciens jeux importés sur le stockage interne privé (`storageSource !== 'saf'`).
+ */
+export async function syncLinkedFolderRoms(
+  scanned: NativeImportedRom[]
+): Promise<LinkedFolderSyncSummary> {
+  const existingList = await runTx<RomRecord[]>(STORE_ROMS, 'readonly', (s) =>
+    s.getAll()
+  );
+  const existingById = new Map(existingList.map((r) => [r.id, r]));
+  const scannedById = new Map<string, NativeImportedRom>();
+  for (const item of scanned) {
+    if (!scannedById.has(item.id)) {
+      scannedById.set(item.id, item);
+    }
+  }
+
+  const nextRecords = new Map<string, RomRecord>(existingById);
+  const newlyAdded: RomMetadata[] = [];
+  let addedCount = 0;
+  let removedCount = 0;
+  let restoredSavesCount = 0;
+  const toDeleteIds: string[] = [];
+  const profilesToArchive: { id: string; record: RomMetadata }[] = [];
+  const toPut: RomRecord[] = [];
+
+  // 1. Retire les anciennes entrées SAF qui ne sont plus présentes dans le dossier lié
+  //    (restaure leur copie interne si elles existaient déjà avant la liaison, sinon archive leur profil)
+  for (const rec of existingList) {
+    if (rec.storageSource === 'saf' && !scannedById.has(rec.id)) {
+      if (rec.internalNativePath) {
+        const restoredInternal: RomRecord = {
+          ...rec,
+          nativePath: rec.internalNativePath,
+          internalNativePath: undefined,
+          storageSource: 'internal',
+          companionFiles: undefined,
+        };
+        nextRecords.set(restoredInternal.id, restoredInternal);
+        toPut.push(restoredInternal);
+      } else {
+        profilesToArchive.push({ id: rec.id, record: stripRomData(rec) });
+        nextRecords.delete(rec.id);
+        toDeleteIds.push(rec.id);
+        removedCount += 1;
+      }
+    }
+  }
+
+  // 2. Ajoute ou met à jour chaque ROM présente dans le dossier lié
+  for (const item of scannedById.values()) {
+    const existing = existingById.get(item.id);
+    const hasExistingSram = Boolean(item.hasExistingSram);
+    const existingSramUpdatedAt = item.existingSramUpdatedAt ?? null;
+    if (existing) {
+      const preservedInternalPath =
+        existing.storageSource !== 'saf' &&
+        existing.nativePath &&
+        !existing.nativePath.startsWith('content://')
+          ? existing.nativePath
+          : existing.internalNativePath;
+      const updated: RomRecord = {
+        ...existing,
+        fileName: item.fileName,
+        sizeBytes: item.sizeBytes,
+        nativePath: item.nativePath,
+        internalNativePath: preservedInternalPath,
+        storageSource: 'saf',
+        companionFiles: item.companionFiles,
+        hasSram: existing.hasSram || hasExistingSram,
+        sramUpdatedAt: existing.sramUpdatedAt ?? existingSramUpdatedAt,
+      };
+      nextRecords.set(updated.id, updated);
+      toPut.push(updated);
+    } else {
+      const [existingStates, archivedProfile] = await Promise.all([
+        listSaveStates(item.id),
+        loadRomProfile(item.id),
+      ]);
+      const created: RomRecord = {
+        id: item.id,
+        title: archivedProfile?.title ?? item.title,
+        fileName: item.fileName,
+        consoleId: item.consoleId,
+        sizeBytes: item.sizeBytes,
+        nativePath: item.nativePath,
+        storageSource: 'saf',
+        companionFiles: item.companionFiles,
+        accentHue:
+          archivedProfile?.accentHue ?? computeTitleHue(item.title),
+        addedAt: archivedProfile?.addedAt ?? Date.now(),
+        lastPlayedAt: archivedProfile?.lastPlayedAt ?? null,
+        playTimeSeconds: archivedProfile?.playTimeSeconds ?? 0,
+        coverDataUrl: archivedProfile?.coverDataUrl ?? null,
+        isFavorite: archivedProfile?.isFavorite,
+        preferredShell: archivedProfile?.preferredShell,
+        megaDrivePadMode: archivedProfile?.megaDrivePadMode,
+        n64RenderMode: archivedProfile?.n64RenderMode,
+        ps1PadMode: archivedProfile?.ps1PadMode,
+        hasSram: hasExistingSram,
+        sramUpdatedAt: hasExistingSram
+          ? (existingSramUpdatedAt ?? Date.now())
+          : null,
+      };
+      nextRecords.set(created.id, created);
+      toPut.push(created);
+      newlyAdded.push(stripRomData(created));
+      addedCount += 1;
+      if (hasExistingSram || existingStates.length > 0) {
+        restoredSavesCount += 1;
+      }
+    }
+  }
+
+  if (profilesToArchive.length > 0) {
+    await archiveRomProfiles(profilesToArchive);
+  }
+
+  if (toPut.length > 0 || toDeleteIds.length > 0) {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_ROMS, 'readwrite');
+      const store = tx.objectStore(STORE_ROMS);
+      for (const id of toDeleteIds) {
+        store.delete(id);
+      }
+      for (const rec of toPut) {
+        store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error ?? new Error('Erreur synchronisation dossier ROM'));
+    });
+  }
+
+  const metas = sortRoms(Array.from(nextRecords.values()).map(stripRomData));
+  await writeLibraryIndex(metas);
+
+  return {
+    roms: metas,
+    newlyAdded,
+    addedCount,
+    removedCount,
+    restoredSavesCount,
+  };
+}
+
+/**
+ * Retire de la bibliothèque les entrées exclusivement issues du dossier SAF délié
+ * tout en :
+ * - préservant intégralement leurs préférences (favoris, titres personnalisés, jaquettes,
+ *   coques, modes manette/N64, temps de jeu) pour une restauration à l'identique au re-lien ;
+ * - basculant automatiquement sur leur copie interne privée si elles avaient été importées
+ *   avant la liaison du dossier ;
+ * - ne supprimant jamais les fichiers d'origine ni les sauvegardes (.sav / instantanés / triche).
+ */
+export async function removeLinkedFolderRoms(): Promise<RomMetadata[]> {
+  const existingList = await runTx<RomRecord[]>(STORE_ROMS, 'readonly', (s) =>
+    s.getAll()
+  );
+  const toDelete: RomRecord[] = [];
+  const toRestoreInternal: RomRecord[] = [];
+  const remainingRecords: RomRecord[] = [];
+
+  for (const rec of existingList) {
+    if (rec.storageSource === 'saf') {
+      if (rec.internalNativePath) {
+        const restored: RomRecord = {
+          ...rec,
+          nativePath: rec.internalNativePath,
+          internalNativePath: undefined,
+          storageSource: 'internal',
+          companionFiles: undefined,
+        };
+        toRestoreInternal.push(restored);
+        remainingRecords.push(restored);
+      } else {
+        toDelete.push(rec);
+      }
+    } else {
+      remainingRecords.push(rec);
+    }
+  }
+
+  if (toDelete.length > 0) {
+    await archiveRomProfiles(
+      toDelete.map((rec) => ({ id: rec.id, record: stripRomData(rec) }))
+    );
+  }
+
+  if (toDelete.length > 0 || toRestoreInternal.length > 0) {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_ROMS, 'readwrite');
+      const store = tx.objectStore(STORE_ROMS);
+      for (const rec of toDelete) {
+        store.delete(rec.id);
+      }
+      for (const rec of toRestoreInternal) {
+        store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error ?? new Error('Erreur déliaison dossier ROM'));
+    });
+  }
+  const remaining = sortRoms(remainingRecords.map(stripRomData));
+  await writeLibraryIndex(remaining);
+  return remaining;
 }
 
 export async function addRom(
@@ -349,21 +672,23 @@ export async function addRom(
     storedRomData = undefined;
   }
 
-  const [existing, existingStates, existingSram] = await Promise.all([
-    getRomRecord(id),
-    listSaveStates(id),
-    isNativeAndroid()
-      ? SeromStorage.checkSramExists({ romId: id })
-          .then((res) =>
-            res.exists ? { updatedAt: res.updatedAt ?? Date.now() } : null
-          )
-          .catch(() => null)
-      : runTx<SramRecord | undefined>(STORE_SRAM, 'readonly', (s) =>
-          s.get(id)
-        ).then((rec) =>
-          rec && rec.data.byteLength > 0 ? { updatedAt: rec.updatedAt } : null
-        ),
-  ]);
+  const [existing, existingStates, existingSram, archivedProfile] =
+    await Promise.all([
+      getRomRecord(id),
+      listSaveStates(id),
+      isNativeAndroid()
+        ? SeromStorage.checkSramExists({ romId: id })
+            .then((res) =>
+              res.exists ? { updatedAt: res.updatedAt ?? Date.now() } : null
+            )
+            .catch(() => null)
+        : runTx<SramRecord | undefined>(STORE_SRAM, 'readonly', (s) =>
+            s.get(id)
+          ).then((rec) =>
+            rec && rec.data.byteLength > 0 ? { updatedAt: rec.updatedAt } : null
+          ),
+      loadRomProfile(id),
+    ]);
 
   const hasExistingSram = Boolean(existingSram);
 
@@ -380,12 +705,19 @@ export async function addRom(
     : {
         ...input,
         id,
+        title: archivedProfile?.title ?? input.title,
+        accentHue: archivedProfile?.accentHue ?? input.accentHue,
         nativePath,
         romData: storedRomData,
-        addedAt: Date.now(),
-        lastPlayedAt: null,
-        playTimeSeconds: 0,
-        coverDataUrl: null,
+        addedAt: archivedProfile?.addedAt ?? Date.now(),
+        lastPlayedAt: archivedProfile?.lastPlayedAt ?? null,
+        playTimeSeconds: archivedProfile?.playTimeSeconds ?? 0,
+        coverDataUrl: archivedProfile?.coverDataUrl ?? null,
+        isFavorite: archivedProfile?.isFavorite,
+        preferredShell: archivedProfile?.preferredShell,
+        megaDrivePadMode: archivedProfile?.megaDrivePadMode,
+        n64RenderMode: archivedProfile?.n64RenderMode,
+        ps1PadMode: archivedProfile?.ps1PadMode,
         hasSram: hasExistingSram,
         sramUpdatedAt: existingSram?.updatedAt ?? null,
       };
@@ -417,6 +749,7 @@ export async function updateRomMetadata(
       | 'preferredShell'
       | 'megaDrivePadMode'
       | 'n64RenderMode'
+      | 'ps1PadMode'
       | 'nativePath'
     >
   >
@@ -440,6 +773,7 @@ export async function deleteRom(
   const existing = await getRomRecord(id);
 
   if (keepSaves) {
+    let profileTargetId = id;
     if (isNativeAndroid()) {
       const nativeRes = await SeromStorage.deleteRomFiles({
         romId: id,
@@ -447,6 +781,7 @@ export async function deleteRom(
         consoleId: existing?.consoleId,
       }).catch(() => null);
       if (nativeRes?.migratedToId && nativeRes.migratedToId !== id) {
+        profileTargetId = nativeRes.migratedToId;
         await migrateIndexedDbSaves(
           id,
           nativeRes.migratedToId,
@@ -459,10 +794,16 @@ export async function deleteRom(
         existing.romData
       );
       if (fpId !== id) {
+        profileTargetId = fpId;
         await migrateIndexedDbSaves(id, fpId);
       }
     }
 
+    if (existing) {
+      await archiveRomProfiles([
+        { id: profileTargetId, record: stripRomData(existing) },
+      ]);
+    }
     await runTx(STORE_ROMS, 'readwrite', (s) => s.delete(id));
   } else {
     const states = await listSaveStates(id);
@@ -482,6 +823,8 @@ export async function deleteRom(
       tx.onerror = () =>
         reject(tx.error ?? new Error('Erreur suppression cartouche'));
     });
+
+    await deleteRomProfile(id);
 
     if (isNativeAndroid()) {
       await SeromStorage.deleteRomFiles({
@@ -541,16 +884,6 @@ export async function saveSram(romId: string, blob: Blob): Promise<number> {
 
   await updateRomMetadata(romId, { hasSram: true, sramUpdatedAt: now });
   return now;
-}
-
-export async function deleteSram(romId: string): Promise<RomMetadata | null> {
-  if (isNativeAndroid()) {
-    await SeromStorage.deleteSramFile({ romId }).catch(() => undefined);
-  }
-  await runTx(STORE_SRAM, 'readwrite', (s) => s.delete(romId)).catch(
-    () => undefined
-  );
-  return updateRomMetadata(romId, { hasSram: false, sramUpdatedAt: null });
 }
 
 /**
@@ -705,6 +1038,10 @@ const BIOS_NAMES: readonly BiosFileName[] = [
   'bios7.bin',
   'bios9.bin',
   'firmware.bin',
+  'scph5502.bin',
+  'scph5501.bin',
+  'scph5500.bin',
+  'scph1001.bin',
 ];
 
 export async function saveBiosFile(
@@ -771,6 +1108,10 @@ export async function getBiosStatus(): Promise<BiosStatus> {
       'bios7.bin': names.has('bios7.bin'),
       'bios9.bin': names.has('bios9.bin'),
       'firmware.bin': names.has('firmware.bin'),
+      'scph5502.bin': names.has('scph5502.bin'),
+      'scph5501.bin': names.has('scph5501.bin'),
+      'scph5500.bin': names.has('scph5500.bin'),
+      'scph1001.bin': names.has('scph1001.bin'),
     };
   }
 
@@ -780,6 +1121,10 @@ export async function getBiosStatus(): Promise<BiosStatus> {
     'bios7.bin': names.has('bios7.bin'),
     'bios9.bin': names.has('bios9.bin'),
     'firmware.bin': names.has('firmware.bin'),
+    'scph5502.bin': names.has('scph5502.bin'),
+    'scph5501.bin': names.has('scph5501.bin'),
+    'scph5500.bin': names.has('scph5500.bin'),
+    'scph1001.bin': names.has('scph1001.bin'),
   };
 }
 
@@ -1096,6 +1441,23 @@ export async function loadSettings(): Promise<AppSettings> {
 export async function saveSettings(settings: AppSettings): Promise<void> {
   await runTx(STORE_META, 'readwrite', (s) =>
     s.put({ key: 'settings', value: settings })
+  );
+}
+
+// --- Configuration avancée des manettes (remapping par console, raccourcis, J1/J2) ---
+
+export async function loadGamepadConfig(): Promise<GamepadConfig> {
+  const rec = await runTx<{ key: string; value: Partial<GamepadConfig> } | undefined>(
+    STORE_META,
+    'readonly',
+    (s) => s.get('gamepad-config')
+  );
+  return normalizeGamepadConfig(rec?.value);
+}
+
+export async function saveGamepadConfig(config: GamepadConfig): Promise<void> {
+  await runTx(STORE_META, 'readwrite', (s) =>
+    s.put({ key: 'gamepad-config', value: config })
   );
 }
 

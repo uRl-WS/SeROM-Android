@@ -3,6 +3,7 @@
 # Built application files
 *.apk
 *.aar
+!app/libs/libretrodroid-0.14.0-serom.aar
 *.ap_
 *.aab
 

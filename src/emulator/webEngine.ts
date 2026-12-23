@@ -177,8 +177,8 @@ export class WebEmulatorEngine implements EmulatorEngine {
     }
   }
 
-  pressDown(button: RetroButton): void {
-    if (!this.instance || this.pressedButtons.has(button)) return;
+  pressDown(button: RetroButton, port = 0): void {
+    if (port !== 0 || !this.instance || this.pressedButtons.has(button)) return;
     this.pressedButtons.add(button);
     try {
       this.instance.pressDown(button);
@@ -187,8 +187,8 @@ export class WebEmulatorEngine implements EmulatorEngine {
     }
   }
 
-  pressUp(button: RetroButton): void {
-    if (!this.instance || !this.pressedButtons.has(button)) return;
+  pressUp(button: RetroButton, port = 0): void {
+    if (port !== 0 || !this.instance || !this.pressedButtons.has(button)) return;
     this.pressedButtons.delete(button);
     try {
       this.instance.pressUp(button);

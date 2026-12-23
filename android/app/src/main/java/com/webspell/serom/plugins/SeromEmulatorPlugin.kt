@@ -9,10 +9,12 @@ package com.webspell.serom.plugins
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.util.Log
 import android.view.Gravity
@@ -35,6 +37,7 @@ import com.swordfish.libretrodroid.GLRetroViewData
 import com.swordfish.libretrodroid.LibretroDroid
 import com.swordfish.libretrodroid.ShaderConfig
 import com.swordfish.libretrodroid.Variable
+import com.swordfish.libretrodroid.VirtualFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,7 +47,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.Locale
 import java.util.zip.CRC32
+import java.util.zip.ZipInputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -91,6 +98,9 @@ class SeromEmulatorPlugin : Plugin() {
     private var orientationMode: String = "portrait"
 
     @Volatile
+    private var activePs1PadMode: String = "standard"
+
+    @Volatile
     private var isPausedState: Boolean = false
 
     @Volatile
@@ -101,6 +111,9 @@ class SeromEmulatorPlugin : Plugin() {
 
     @Volatile
     private var isDestroying: Boolean = false
+
+    @Volatile
+    private var pendingViewportRect: IntArray? = null
 
     private var launchEventsJob: Job? = null
     private var errorEventsJob: Job? = null
@@ -117,8 +130,19 @@ class SeromEmulatorPlugin : Plugin() {
     private val exportsDir: File
         get() = File(context.cacheDir, "serom-exports").apply { mkdirs() }
 
+    /** Cache éphémère (1 seule cartouche active à la fois, purgé dès la sortie) pour les cœurs cartouches SAF */
+    private val activeRomCacheDir: File
+        get() = File(context.cacheDir, "serom-active-rom").apply { mkdirs() }
+
     companion object {
         private const val TAG = "SeromEmulator"
+
+        /** Indique à MainActivity qu'une session de jeu native est active (anti-fallback KEYCODE_BUTTON_B -> Retour) */
+        @Volatile
+        var isSessionActive: Boolean = false
+
+        /** Cœurs VFS disque/ISO (`need_fullpath = true`) ouverts directement par VirtualFile sans copie */
+        private val VFS_STREAMING_CONSOLES = setOf("ps1", "psp")
 
         /** Cœurs ARM64 haute performance 100 % commercialisables & alignés 16 KB */
         private val CORE_LIBRARY_MAP = mapOf(
@@ -130,8 +154,13 @@ class SeromEmulatorPlugin : Plugin() {
             "snes" to "libmednafen_supafaust_libretro_android.so",
             "md" to "libblastem_libretro_android.so",
             "gg" to "libgearsystem_libretro_android.so",
-            "n64" to "libmupen64plus_next_gles3_libretro_android.so"
+            "n64" to "libmupen64plus_next_gles3_libretro_android.so",
+            "ps1" to "libpcsx_rearmed_libretro_android.so",
+            "psp" to "libppsspp_libretro_android.so"
         )
+
+        private const val PPSSPP_ASSETS_ARCHIVE = "ppsspp-assets.zip"
+        private const val PPSSPP_ASSETS_VERSION = "2.0.1"
 
         private val BUTTON_TO_KEYCODE = mapOf(
             "up" to KeyEvent.KEYCODE_DPAD_UP,
@@ -146,6 +175,8 @@ class SeromEmulatorPlugin : Plugin() {
             "r" to KeyEvent.KEYCODE_BUTTON_R1,
             "l2" to KeyEvent.KEYCODE_BUTTON_L2,
             "r2" to KeyEvent.KEYCODE_BUTTON_R2,
+            "l3" to KeyEvent.KEYCODE_BUTTON_THUMBL,
+            "r3" to KeyEvent.KEYCODE_BUTTON_THUMBR,
             "start" to KeyEvent.KEYCODE_BUTTON_START,
             "select" to KeyEvent.KEYCODE_BUTTON_SELECT
         )
@@ -169,6 +200,58 @@ class SeromEmulatorPlugin : Plugin() {
             0xACC8580AL, // CIC-6106 / 7106
             0x0E018159L  // CIC-8303 (64DD)
         )
+
+        /** Identifiants publics PAL PS1 protégés par LibCrypt (liste publique PCSX ReARMed, pour avertissement pédagogique .sbi) */
+        private val PS1_LIBCRYPT_PAL_IDS = setOf(
+            17, 311, 995, 1041, 1226, 1241, 1301, 1362, 1431, 1444,
+            1492, 1493, 1494, 1495, 1516, 1517, 1518, 1519, 1545, 1564,
+            1695, 1700, 1701, 1702, 1703, 1704, 1715, 1733, 1763, 1882,
+            1906, 1907, 1909, 1943, 1979, 2004, 2005, 2006, 2007, 2024,
+            2025, 2026, 2027, 2028, 2029, 2030, 2031, 2061, 2071, 2080,
+            2081, 2082, 2083, 2084, 2086, 2104, 2105, 2112, 2113, 2118,
+            2181, 2182, 2184, 2185, 2207, 2208, 2209, 2210, 2211, 2222,
+            2264, 2290, 2292, 2293, 2328, 2329, 2330, 2354, 2355, 2365,
+            2366, 2367, 2368, 2369, 2395, 2396, 2402, 2430, 2431, 2432,
+            2433, 2487, 2488, 2489, 2490, 2491, 2529, 2530, 2531, 2532,
+            2533, 2538, 2544, 2545, 2546, 2558, 2559, 2560, 2561, 2562,
+            2563, 2572, 2573, 2681, 2688, 2689, 2698, 2700, 2704, 2705,
+            2706, 2707, 2708, 2722, 2723, 2724, 2733, 2754, 2755, 2756,
+            2763, 2766, 2767, 2768, 2769, 2824, 2830, 2831, 2834, 2835,
+            2839, 2857, 2858, 2859, 2860, 2861, 2862, 2965, 2966, 2967,
+            2968, 2969, 2975, 2976, 2977, 2978, 2979, 3061, 3062, 3189,
+            3190, 3191, 3241, 3242, 3243, 3244, 3245, 3324, 3489, 3519,
+            3520, 3521, 3522, 3523, 3530, 3603, 3604, 3605, 3606, 3607,
+            3626, 3648, 12080, 12081, 12082, 12083, 12084, 12328, 12329,
+            12330, 12558, 12559, 12560, 12561, 12562, 12965, 12966, 12967,
+            12968, 12969, 22080, 22081, 22082, 22083, 22084, 22328, 22329,
+            22330, 22965, 22966, 22967, 22968, 22969, 32080, 32081, 32082,
+            32083, 32084, 32965, 32966, 32967, 32968, 32969
+        )
+
+        private val PS1_PAL_SERIAL_REGEX = Regex("(SLES|SCES)[_-]?(\\d{3})\\.?(\\d{2})", RegexOption.IGNORE_CASE)
+    }
+
+    /** Sonde rapide (< 1 ms) pour détecter un titre PS1 PAL LibCrypt lancé sans fichier .sbi/.sub */
+    private fun probePs1MissingLibCryptSbi(firstBinInput: InputStream?): Boolean {
+        if (firstBinInput == null) return false
+        return try {
+            firstBinInput.use { input ->
+                val buf = ByteArray(128 * 1024)
+                var readTotal = 0
+                while (readTotal < buf.size) {
+                    val n = input.read(buf, readTotal, buf.size - readTotal)
+                    if (n <= 0) break
+                    readTotal += n
+                }
+                if (readTotal <= 0) return false
+                val ascii = String(buf, 0, readTotal, Charsets.ISO_8859_1)
+                val m = PS1_PAL_SERIAL_REGEX.find(ascii) ?: return false
+                val numericId = (m.groupValues[2] + m.groupValues[3]).toIntOrNull() ?: return false
+                numericId in PS1_LIBCRYPT_PAL_IDS
+            }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /** Normalise en place un tampon N64 (.v64 byte-swapped ou .n64 little-endian) vers .z64 big-endian */
@@ -201,24 +284,24 @@ class SeromEmulatorPlugin : Plugin() {
     )
 
     /**
-     * Sonde rapidement (< 2 ms) une cartouche N64 pour :
+     * Sonde rapidement (< 2 ms) une cartouche N64 (fichier interne ou flux SAF) pour :
      * 1) Bloquer proprement les homebrews à chargeur IPL3 compressé personnalisé (Libdragon 2023+)
      *    qui provoquent sinon un SIGSEGV dans Mupen64Plus-Next (HLE IPL3 non exécuté).
      * 2) Activer automatiquement le mode LLE sur les rares jeux commerciaux à microcode spécial.
      */
-    private fun probeN64Rom(romFile: File): N64RomProbe {
+    private fun probeN64Stream(input: InputStream, totalLength: Long): N64RomProbe {
         return try {
-            val scanLen = minOf(romFile.length(), 262_144L).toInt()
+            val scanLen = minOf(if (totalLength > 0L) totalLength else 262_144L, 262_144L).toInt()
             if (scanLen < 0x1000) return N64RomProbe(needsLle = false, unsupportedCustomIpl3 = false)
             val buf = ByteArray(scanLen)
-            romFile.inputStream().use { input ->
-                var readTotal = 0
-                while (readTotal < scanLen) {
-                    val n = input.read(buf, readTotal, scanLen - readTotal)
-                    if (n <= 0) break
-                    readTotal += n
-                }
+            var readTotal = 0
+            while (readTotal < scanLen) {
+                val n = input.read(buf, readTotal, scanLen - readTotal)
+                if (n <= 0) break
+                readTotal += n
             }
+            if (readTotal < 0x1000) return N64RomProbe(needsLle = false, unsupportedCustomIpl3 = false)
+
             val b0 = buf[0].toInt() and 0xFF
             val b1 = buf[1].toInt() and 0xFF
             normalizeN64BufferToBigEndian(buf, b0, b1)
@@ -229,7 +312,7 @@ class SeromEmulatorPlugin : Plugin() {
 
             val headerCrcZero =
                 (0x10 until 0x18).all { idx -> buf[idx].toInt() == 0 }
-            val ascii = String(buf, Charsets.ISO_8859_1)
+            val ascii = String(buf, 0, readTotal, Charsets.ISO_8859_1)
             val hasLibdragon = ascii.contains("libdragon")
 
             // Un IPL3 non standard + CRC nul ou signature Libdragon = chargeur compressé incompatible Mupen64Plus
@@ -253,6 +336,26 @@ class SeromEmulatorPlugin : Plugin() {
         }
     }
 
+    private fun probeN64Rom(romFile: File): N64RomProbe {
+        return try {
+            romFile.inputStream().use { input -> probeN64Stream(input, romFile.length()) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Impossible de sonder l'en-tête N64", t)
+            N64RomProbe(needsLle = false, unsupportedCustomIpl3 = false)
+        }
+    }
+
+    private fun probeN64ContentUri(uri: Uri): N64RomProbe {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                probeN64Stream(input, 262_144L)
+            } ?: N64RomProbe(needsLle = false, unsupportedCustomIpl3 = false)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Impossible de sonder l'en-tête N64 (SAF)", t)
+            N64RomProbe(needsLle = false, unsupportedCustomIpl3 = false)
+        }
+    }
+
     private fun sanitizeId(raw: String): String {
         val cleaned = raw.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         require(cleaned.isNotBlank() && !cleaned.contains("..")) {
@@ -264,7 +367,8 @@ class SeromEmulatorPlugin : Plugin() {
     private fun resolveShader(filter: String?): ShaderConfig {
         return when (filter) {
             "lcd" -> ShaderConfig.LCD
-            "soft" -> ShaderConfig.CUT()
+            "crt" -> ShaderConfig.CRT
+            "soft" -> ShaderConfig.CUT2()
             else -> ShaderConfig.Sharp
         }
     }
@@ -273,8 +377,15 @@ class SeromEmulatorPlugin : Plugin() {
         return when (mode) {
             "top" -> "top"
             "bottom" -> "bottom"
+            // Mode 2 écrans indépendants OpenGL (skins DS personnalisés) : melonDS rend top-bottom sans écart
+            "custom-split" -> "top-bottom"
+            "hybrid-top-2", "hybrid-top-3" -> "hybrid-top"
             else -> if (orientation == "landscape") "left-right" else "top-bottom"
         }
+    }
+
+    private fun computeMelonDsHybridRatio(mode: String): String {
+        return if (mode == "hybrid-top-3") "3" else "2"
     }
 
     private fun buildCoreVariables(
@@ -303,6 +414,8 @@ class SeromEmulatorPlugin : Plugin() {
                 Variable("melonds_jit_fast_memory", "disabled"),
                 Variable("melonds_number_of_screen_layouts", "1"),
                 Variable("melonds_screen_layout1", computeMelonDsLayoutValue(dsMode, orientation)),
+                Variable("melonds_hybrid_ratio", computeMelonDsHybridRatio(dsMode)),
+                Variable("melonds_hybrid_small_screen", "one"),
                 Variable("melonds_screen_gap", if (dsMode == "both") "6" else "0"),
                 Variable("melonds_show_current_layout", "disabled")
             )
@@ -335,8 +448,114 @@ class SeromEmulatorPlugin : Plugin() {
                     Variable("mupen64plus-astick-sensitivity", "100")
                 )
             }
+            "ps1" -> arrayOf(
+                // Auto utilise un BIOS réel s'il est installé dans biosDir, sinon le BIOS HLE intégré
+                Variable("pcsx_rearmed_bios", "auto"),
+                Variable("pcsx_rearmed_region", "auto"),
+                Variable("pcsx_rearmed_drc", "enabled"),
+                Variable("pcsx_rearmed_dithering", "enabled"),
+                Variable("pcsx_rearmed_spu_interpolation", "simple"),
+                Variable("pcsx_rearmed_spu_reverb", "enabled"),
+                Variable("pcsx_rearmed_show_bios_bootlogo", "disabled"),
+                Variable("pcsx_rearmed_frameskip_type", "disabled"),
+                Variable("pcsx_rearmed_vibration", "disabled"),
+                Variable("pcsx_rearmed_memcard2", "disabled")
+            )
+            "psp" -> {
+                val pspLanguage = when (Locale.getDefault().language.lowercase(Locale.ROOT)) {
+                    "fr" -> "French"
+                    "es" -> "Spanish"
+                    "de" -> "German"
+                    "it" -> "Italian"
+                    "nl" -> "Dutch"
+                    "pt" -> "Portuguese"
+                    "ru" -> "Russian"
+                    "ja" -> "Japanese"
+                    "ko" -> "Korean"
+                    "zh" -> "Chinese Simplified"
+                    else -> "English"
+                }
+                arrayOf(
+                    Variable("ppsspp_cpu_core", "JIT"),
+                    Variable("ppsspp_fast_memory", "enabled"),
+                    Variable("ppsspp_ignore_bad_memory_access", "enabled"),
+                    Variable("ppsspp_io_timing_method", "Fast"),
+                    Variable("ppsspp_memstick_inserted", "enabled"),
+                    Variable("ppsspp_language", pspLanguage),
+                    Variable("ppsspp_psp_model", "psp_2000_3000"),
+                    Variable("ppsspp_backend", "opengl"),
+                    Variable("ppsspp_software_rendering", "disabled"),
+                    Variable("ppsspp_internal_resolution", "480x272"),
+                    Variable("ppsspp_cropto16x9", "enabled"),
+                    Variable("ppsspp_frameskip", "disabled"),
+                    Variable("ppsspp_auto_frameskip", "disabled"),
+                    Variable("ppsspp_frame_duplication", "enabled"),
+                    Variable("ppsspp_button_preference", "Cross")
+                )
+            }
             else -> emptyArray()
         }
+    }
+
+    /**
+     * Extrait une seule fois le pack open-source `ppsspp-assets.zip` embarqué dans les assets
+     * APK vers `biosDir/PPSSPP/` (compat.ini, polices libres flash0/font, atlas PPGE).
+     * Garantit un fonctionnement 100 % hors-ligne dès le premier lancement PSP.
+     */
+    private fun ensurePpssppAssetsReady() {
+        val targetDir = File(biosDir, "PPSSPP")
+        val compatFile = File(targetDir, "compat.ini")
+        val versionFile = File(targetDir, ".serom-assets-version")
+        val currentVersion = try {
+            if (versionFile.exists()) versionFile.readText(Charsets.UTF_8).trim() else ""
+        } catch (_: Throwable) {
+            ""
+        }
+        if (compatFile.exists() && currentVersion == PPSSPP_ASSETS_VERSION) {
+            return
+        }
+        targetDir.mkdirs()
+        val canonicalRoot = targetDir.canonicalFile
+        context.assets.open(PPSSPP_ASSETS_ARCHIVE).use { raw ->
+            ZipInputStream(raw.buffered()).use { zis ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    val rel = entry.name.replace('\\', '/').trimStart('/')
+                    if (rel.isEmpty() || rel.contains("..")) continue
+                    val outFile = File(canonicalRoot, rel).canonicalFile
+                    if (!outFile.path.startsWith(canonicalRoot.path + File.separator)) continue
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                    } else {
+                        outFile.parentFile?.mkdirs()
+                        FileOutputStream(outFile).use { fos ->
+                            while (true) {
+                                val n = zis.read(buf)
+                                if (n <= 0) break
+                                fos.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                }
+            }
+        }
+        versionFile.writeText(PPSSPP_ASSETS_VERSION, Charsets.UTF_8)
+        Log.i(TAG, "Assets PPSSPP $PPSSPP_ASSETS_VERSION extraits dans ${targetDir.absolutePath}")
+    }
+
+    /** Retourne le nombre d'octets présents dans le dossier Memory Stick SAVEDATA d'un jeu PSP */
+    private fun computePspSaveDataBytes(romId: String): Long {
+        val saveDataDir = File(savesDir, "psp/${sanitizeId(romId)}/PSP/SAVEDATA")
+        if (!saveDataDir.exists() || !saveDataDir.isDirectory) return 0L
+        var total = 0L
+        saveDataDir.walkTopDown().forEach { f ->
+            if (f.isFile && f.length() > 0L) {
+                total += f.length()
+            }
+        }
+        return total
     }
 
     override fun handleOnPause() {
@@ -402,7 +621,10 @@ class SeromEmulatorPlugin : Plugin() {
         super.handleOnDestroy()
     }
 
-    private fun destroyInternalOnUiThread(expectedView: GLRetroView? = null) {
+    private fun destroyInternalOnUiThread(
+        expectedView: GLRetroView? = null,
+        clearCache: Boolean = true
+    ) {
         if (expectedView != null && retroView !== expectedView) {
             return
         }
@@ -416,10 +638,12 @@ class SeromEmulatorPlugin : Plugin() {
         val currentView = retroView
         sessionLifecycle = null
         retroView = null
+        isSessionActive = false
         activeConsoleId = null
         activeRomId = null
         isPausedState = false
         isGlSurfacePaused = false
+        pendingViewportRect = null
 
         if (currentOwner != null) {
             try {
@@ -445,7 +669,62 @@ class SeromEmulatorPlugin : Plugin() {
             bridge?.webView?.setBackgroundColor(Color.parseColor("#0f141c"))
         } catch (_: Throwable) {
         }
+        if (clearCache) {
+            ioExecutor.execute {
+                clearActiveRomCache()
+            }
+        }
         isDestroying = false
+    }
+
+    private fun clearActiveRomCache() {
+        try {
+            activeRomCacheDir.listFiles()?.forEach { f ->
+                if (f.isFile) f.delete()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun extractSafeExtension(fileName: String?): String {
+        if (fileName.isNullOrBlank()) return ".bin"
+        val dot = fileName.lastIndexOf('.')
+        if (dot < 0 || dot == fileName.length - 1) return ".bin"
+        val ext = fileName.substring(dot).lowercase()
+        return if (ext.matches(Regex("^\\.[a-z0-9]{1,8}$"))) ext else ".bin"
+    }
+
+    /**
+     * Copie en streaming (hors thread UI) la cartouche SAF active dans un unique fichier éphémère
+     * dans `cacheDir/serom-active-rom` (supprimé automatiquement dès la sortie du jeu).
+     * Contourne le bug `fdsan` (`fdopen` + `close(fd)`) de `LibretroDroid 0.14.0::Utils::readFileAsBytes(int)`
+     * sur Android 15/16 tout en gardant 0 Mo de stockage permanent dupliqué et 0 pic RAM Dalvik.
+     */
+    private fun materializeSafCartridgeToCache(uri: Uri, fileName: String?): File {
+        clearActiveRomCache()
+        val ext = extractSafeExtension(fileName)
+        val outFile = File(activeRomCacheDir, "active$ext")
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException(
+                "Fichier introuvable dans votre dossier ROM lié. Actualisez ou reliez le dossier dans Réglages."
+            )
+        input.use { src ->
+            outFile.outputStream().use { dst ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = src.read(buf)
+                    if (n <= 0) break
+                    dst.write(buf, 0, n)
+                    total += n
+                }
+                if (total <= 0L) {
+                    throw IllegalStateException("Cartouche vide dans votre dossier ROM lié.")
+                }
+                dst.flush()
+            }
+        }
+        return outFile
     }
 
     private fun ensureHostContainer(): FrameLayout? {
@@ -490,15 +769,47 @@ class SeromEmulatorPlugin : Plugin() {
         view.layoutParams = lp
     }
 
+    /**
+     * Résout et applique dynamiquement l'identifiant Libretro de manette PS1
+     * (« standard » = croix directionnelle classique, « analog » = mode analogique)
+     * directement à partir de la table exposée par PCSX ReARMed.
+     */
+    private fun applyPs1ControllerType(view: GLRetroView, mode: String) {
+        try {
+            val port0 = view.getControllers().firstOrNull().orEmpty()
+            val targetId = if (mode == "analog") {
+                port0.firstOrNull { ctrl ->
+                    val d = ctrl.description?.lowercase().orEmpty()
+                    (d.contains("dualshock") || d.contains("analog")) && !d.contains("negcon")
+                }?.id ?: 517 // RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 2)
+            } else {
+                port0.firstOrNull { ctrl ->
+                    ctrl.description?.lowercase().orEmpty().contains("standard")
+                }?.id ?: 1 // RETRO_DEVICE_JOYPAD
+            }
+            view.setControllerType(0, targetId)
+            try {
+                view.setControllerType(1, targetId)
+            } catch (_: Throwable) {
+            }
+            Log.i(TAG, "Mode manette PS1 appliqué (ports 0-1) : $mode (deviceId=$targetId)")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Impossible d'appliquer le mode manette PS1 ($mode)", t)
+        }
+    }
+
     @PluginMethod
     fun launch(call: PluginCall) {
         val consoleId = call.getString("consoleId") ?: return call.reject("consoleId requis.")
         val romId = call.getString("romId") ?: return call.reject("romId requis.")
         val romPath = call.getString("romPath") ?: return call.reject("romPath requis.")
+        val romFileName = call.getString("fileName")
+        val companionFilesJson = call.getArray("companionFiles")
         val screenFilter = call.getString("screenFilter") ?: "sharp"
         val dsMode = call.getString("dsScreenMode") ?: "both"
         val orientation = call.getString("orientation") ?: "portrait"
         val n64RenderMode = call.getString("n64RenderMode") ?: "auto"
+        val ps1PadMode = call.getString("ps1PadMode") ?: "standard"
         val muted = call.getBoolean("muted") ?: false
         val leftPx = call.getInt("leftPx") ?: 0
         val topPx = call.getInt("topPx") ?: 0
@@ -508,140 +819,283 @@ class SeromEmulatorPlugin : Plugin() {
         val coreLib = CORE_LIBRARY_MAP[consoleId]
             ?: return call.reject("Aucun cœur ARM64 configuré pour $consoleId.")
 
-        val romFile = File(romPath)
-        if (!romFile.exists() || romFile.length() == 0L) {
-            return call.reject("Cartouche introuvable sur le stockage Android.")
-        }
+        val isContentUri = romPath.startsWith("content://")
+        val hasCompanions = companionFilesJson != null && companionFilesJson.length() > 0
+        val useDirectVfs = isContentUri && (consoleId in VFS_STREAMING_CONSOLES || hasCompanions)
 
-        val n64Probe = if (consoleId == "n64") probeN64Rom(romFile) else null
-        if (n64Probe?.unsupportedCustomIpl3 == true) {
-            return call.reject(
-                "Cette cartouche homebrew utilise un chargeur IPL3 compressé (Libdragon récent) incompatible avec Mupen64Plus. Utilisez une cartouche N64 standard ou un homebrew au format CIC classique."
-            )
-        }
+        // Exécute la préparation I/O (ouverture SAF / cache éphémère / sonde N64 / lecture SRAM) hors thread UI
+        ioExecutor.execute {
+            var romFile: File? = null
+            val openedVirtualFiles = mutableListOf<VirtualFile>()
+            val openedPfds = mutableListOf<ParcelFileDescriptor>()
 
-        val useN64Lle = if (consoleId == "n64") {
-            when (n64RenderMode) {
-                "compat" -> true
-                "fast" -> false
-                else -> n64Probe?.needsLle ?: false
-            }
-        } else {
-            false
-        }
-
-        val sramFile = File(savesDir, "${sanitizeId(romId)}.sav")
-        val initialSram = if (sramFile.exists() && sramFile.length() > 0L) {
-            try {
-                sramFile.readBytes()
-            } catch (_: Throwable) {
-                null
-            }
-        } else {
-            null
-        }
-
-        val act = activity ?: return call.reject("Activité Android indisponible.")
-
-        act.runOnUiThread {
-            try {
-                destroyInternalOnUiThread()
-
-                val container = ensureHostContainer()
-                    ?: return@runOnUiThread call.reject("Conteneur natif indisponible.")
-
-                // Rendre la WebView transparente pour révéler la surface OpenGL ES 60 ips en dessous
-                bridge?.webView?.setBackgroundColor(Color.TRANSPARENT)
-
-                val data = GLRetroViewData(act).apply {
-                    coreFilePath = coreLib
-                    gameFilePath = romFile.absolutePath
-                    systemDirectory = biosDir.absolutePath
-                    savesDirectory = savesDir.absolutePath
-                    variables = buildCoreVariables(consoleId, dsMode, orientation, useN64Lle)
-                    saveRAMState = initialSram
-                    shader = resolveShader(screenFilter)
-                    rumbleEventsEnabled = false
-                    preferLowLatencyAudio = true
-                    skipDuplicateFrames = false
-                    enableMicrophone = false
+            fun closeOpenedPfdsSafely() {
+                for (pfd in openedPfds) {
+                    try {
+                        pfd.close()
+                    } catch (_: Throwable) {
+                    }
                 }
+                openedPfds.clear()
+                openedVirtualFiles.clear()
+            }
 
-                val view = GLRetroView(act, data).apply {
-                    setZOrderOnTop(false)
-                    setZOrderMediaOverlay(false)
+            try {
+                if (consoleId == "psp") {
+                    ensurePpssppAssetsReady()
                 }
+                val n64Probe: N64RomProbe?
+                var missingLibCryptSbi = false
+                if (useDirectVfs) {
+                    val primaryUri = Uri.parse(romPath)
+                    val primaryPfd = try {
+                        context.contentResolver.openFileDescriptor(primaryUri, "r")
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Impossible d'ouvrir l'URI SAF $romPath", t)
+                        null
+                    }
+                    if (primaryPfd == null) {
+                        return@execute call.reject(
+                            "Fichier introuvable dans votre dossier ROM lié. Actualisez ou reliez le dossier dans Réglages."
+                        )
+                    }
+                    openedPfds.add(primaryPfd)
+                    val primaryVirtualPath = (romFileName?.takeIf { it.isNotBlank() }
+                        ?: primaryUri.lastPathSegment?.substringAfterLast('/')
+                        ?: "cartouche.bin")
+                    openedVirtualFiles.add(VirtualFile(primaryVirtualPath, primaryPfd))
 
-                applyViewportLayoutParams(view, leftPx, topPx, widthPx, heightPx)
-                container.removeAllViews()
-                container.addView(view)
+                    var hasSubchannelFile = false
+                    var firstBinCompanionUri: Uri? = null
+                    if (companionFilesJson != null) {
+                        for (i in 0 until companionFilesJson.length()) {
+                            val obj = companionFilesJson.optJSONObject(i) ?: continue
+                            val vPath = obj.optString("virtualPath", "").trim()
+                            val cUriStr = obj.optString("uri", "").trim()
+                            if (vPath.isEmpty() || cUriStr.isEmpty()) continue
+                            val lowerVp = vPath.lowercase()
+                            if (lowerVp.endsWith(".sbi") || lowerVp.endsWith(".sub")) {
+                                hasSubchannelFile = true
+                            }
+                            if (firstBinCompanionUri == null && (lowerVp.endsWith(".bin") || lowerVp.endsWith(".img"))) {
+                                firstBinCompanionUri = Uri.parse(cUriStr)
+                            }
+                            val cPfd = try {
+                                context.contentResolver.openFileDescriptor(Uri.parse(cUriStr), "r")
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "Fichier compagnon SAF illisible : $vPath", t)
+                                null
+                            }
+                            if (cPfd == null) {
+                                closeOpenedPfdsSafely()
+                                return@execute call.reject(
+                                    "Fichier associé manquant dans le dossier ROM lié ($vPath)."
+                                )
+                            }
+                            openedPfds.add(cPfd)
+                            openedVirtualFiles.add(VirtualFile(vPath, cPfd))
+                        }
+                    }
 
-                val sessionOwner = RetroSessionLifecycleOwner()
-                sessionLifecycle = sessionOwner
-                retroView = view
-                activeConsoleId = consoleId
-                activeRomId = romId
-                dsScreenMode = dsMode
-                orientationMode = orientation
-                isPausedState = false
-                isDestroying = false
-
-                // Utilise un LifecycleOwner dédié (jamais MainActivity) pour isoler le
-                // RenderLifecycleObserver interne de GLRetroView et éviter tout crash en onPause()
-                sessionOwner.registry.addObserver(view)
-                if (isHostPaused) {
-                    sessionOwner.registry.currentState = Lifecycle.State.STARTED
-                    isGlSurfacePaused = true
+                    if (consoleId == "ps1" && !hasSubchannelFile && firstBinCompanionUri != null) {
+                        missingLibCryptSbi = probePs1MissingLibCryptSbi(
+                            context.contentResolver.openInputStream(firstBinCompanionUri)
+                        )
+                    }
+                    n64Probe = if (consoleId == "n64") probeN64ContentUri(primaryUri) else null
+                    Log.i(
+                        TAG,
+                        "Lancement VFS ($consoleId) : ext=${extractSafeExtension(primaryVirtualPath)}, fichiers=${openedVirtualFiles.size}, sbi=$hasSubchannelFile, missingLibCrypt=$missingLibCryptSbi"
+                    )
+                } else if (isContentUri) {
+                    val f = materializeSafCartridgeToCache(Uri.parse(romPath), romFileName)
+                    romFile = f
+                    n64Probe = if (consoleId == "n64") probeN64Rom(f) else null
                 } else {
-                    sessionOwner.registry.currentState = Lifecycle.State.RESUMED
-                    isGlSurfacePaused = false
+                    val f = File(romPath)
+                    if (!f.exists() || f.length() == 0L) {
+                        return@execute call.reject("Cartouche introuvable sur le stockage Android.")
+                    }
+                    romFile = f
+                    n64Probe = if (consoleId == "n64") probeN64Rom(f) else null
                 }
 
-                var settled = false
-                errorEventsJob = pluginScope.launch {
-                    val errCode = view.getGLRetroErrors().first()
-                    if (!settled) {
-                        settled = true
-                        val msg = when (errCode) {
-                            GLRetroView.ERROR_LOAD_LIBRARY ->
-                                "Impossible de charger le cœur natif ($coreLib)."
-                            GLRetroView.ERROR_LOAD_GAME ->
-                                "Impossible d'ouvrir cette cartouche avec le moteur natif."
-                            GLRetroView.ERROR_GL_NOT_COMPATIBLE ->
-                                "OpenGL ES incompatible sur cet appareil."
-                            else -> "Erreur moteur natif (code $errCode)."
-                        }
-                        destroyInternalOnUiThread()
-                        call.reject(msg)
-                    }
+                if (n64Probe?.unsupportedCustomIpl3 == true) {
+                    closeOpenedPfdsSafely()
+                    if (isContentUri && !useDirectVfs) clearActiveRomCache()
+                    return@execute call.reject(
+                        "Cette cartouche homebrew utilise un chargeur IPL3 compressé (Libdragon récent) incompatible avec Mupen64Plus. Utilisez une cartouche N64 standard ou un homebrew au format CIC classique."
+                    )
                 }
 
-                launchEventsJob = pluginScope.launch {
-                    val rendered = withTimeoutOrNull(12_000L) {
-                        view.getGLRetroEvents().first {
-                            it is GLRetroView.GLRetroEvents.FrameRendered
-                        }
+                val useN64Lle = if (consoleId == "n64") {
+                    when (n64RenderMode) {
+                        "compat" -> true
+                        "fast" -> false
+                        else -> n64Probe?.needsLle ?: false
                     }
-                    if (!settled) {
-                        settled = true
-                        if (rendered != null) {
-                            view.audioEnabled = !muted
-                            view.frameSpeed = 1
-                            call.resolve(
-                                JSObject()
-                                    .put("started", true)
-                                    .put("core", coreLib)
-                            )
+                } else {
+                    false
+                }
+
+                val effectiveSavesDir = if (consoleId == "psp") {
+                    File(savesDir, "psp/${sanitizeId(romId)}").apply { mkdirs() }
+                } else {
+                    savesDir
+                }
+
+                val sramFile = File(savesDir, "${sanitizeId(romId)}.sav")
+                val initialSram = if (consoleId != "psp" && sramFile.exists() && sramFile.length() > 0L) {
+                    try {
+                        sramFile.readBytes()
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else {
+                    null
+                }
+
+                val act = activity
+                if (act == null) {
+                    closeOpenedPfdsSafely()
+                    if (isContentUri && !useDirectVfs) clearActiveRomCache()
+                    return@execute call.reject("Activité Android indisponible.")
+                }
+
+                act.runOnUiThread {
+                    try {
+                        destroyInternalOnUiThread(clearCache = false)
+
+                        val container = ensureHostContainer()
+                        if (container == null) {
+                            closeOpenedPfdsSafely()
+                            if (isContentUri && !useDirectVfs) {
+                                ioExecutor.execute { clearActiveRomCache() }
+                            }
+                            return@runOnUiThread call.reject("Conteneur natif indisponible.")
+                        }
+
+                        // Rendre la WebView transparente pour révéler la surface OpenGL ES 60 ips en dessous
+                        bridge?.webView?.setBackgroundColor(Color.TRANSPARENT)
+
+                        val data = GLRetroViewData(act).apply {
+                            coreFilePath = coreLib
+                            if (useDirectVfs) {
+                                gameVirtualFiles = openedVirtualFiles.toList()
+                            } else {
+                                gameFilePath = romFile!!.absolutePath
+                            }
+                            systemDirectory = biosDir.absolutePath
+                            savesDirectory = effectiveSavesDir.absolutePath
+                            variables = buildCoreVariables(consoleId, dsMode, orientation, useN64Lle)
+                            saveRAMState = initialSram
+                            shader = resolveShader(screenFilter)
+                            rumbleEventsEnabled = false
+                            preferLowLatencyAudio = true
+                            skipDuplicateFrames = false
+                            enableMicrophone = false
+                        }
+
+                        val view = GLRetroView(act, data).apply {
+                            setZOrderOnTop(false)
+                            setZOrderMediaOverlay(false)
+                        }
+
+                        // Une fois GLRetroView créé, LibretroDroid détachera et fermera les descripteurs de fichiers
+                        openedPfds.clear()
+
+                        applyViewportLayoutParams(view, leftPx, topPx, widthPx, heightPx)
+                        container.removeAllViews()
+                        container.addView(view)
+
+                        val sessionOwner = RetroSessionLifecycleOwner()
+                        sessionLifecycle = sessionOwner
+                        retroView = view
+                        isSessionActive = true
+                        activeConsoleId = consoleId
+                        activeRomId = romId
+                        dsScreenMode = dsMode
+                        orientationMode = orientation
+                        activePs1PadMode = ps1PadMode
+                        isPausedState = false
+                        isDestroying = false
+
+                        // Utilise un LifecycleOwner dédié (jamais MainActivity) pour isoler le
+                        // RenderLifecycleObserver interne de GLRetroView et éviter tout crash en onPause()
+                        sessionOwner.registry.addObserver(view)
+                        if (isHostPaused) {
+                            sessionOwner.registry.currentState = Lifecycle.State.STARTED
+                            isGlSurfacePaused = true
                         } else {
-                            destroyInternalOnUiThread()
-                            call.reject("Délai dépassé au démarrage du moteur natif.")
+                            sessionOwner.registry.currentState = Lifecycle.State.RESUMED
+                            isGlSurfacePaused = false
                         }
+
+                        var settled = false
+                        errorEventsJob = pluginScope.launch {
+                            val errCode = view.getGLRetroErrors().first()
+                            if (!settled) {
+                                settled = true
+                                val msg = when (errCode) {
+                                    GLRetroView.ERROR_LOAD_LIBRARY ->
+                                        "Impossible de charger le cœur natif ($coreLib)."
+                                    GLRetroView.ERROR_LOAD_GAME ->
+                                        "Impossible d'ouvrir cette cartouche avec le moteur natif."
+                                    GLRetroView.ERROR_GL_NOT_COMPATIBLE ->
+                                        "OpenGL ES incompatible sur cet appareil."
+                                    else -> "Erreur moteur natif (code $errCode)."
+                                }
+                                destroyInternalOnUiThread()
+                                call.reject(msg)
+                            }
+                        }
+
+                        launchEventsJob = pluginScope.launch {
+                            val rendered = withTimeoutOrNull(12_000L) {
+                                view.getGLRetroEvents().first {
+                                    it is GLRetroView.GLRetroEvents.FrameRendered
+                                }
+                            }
+                            if (!settled) {
+                                settled = true
+                                if (rendered != null) {
+                                    view.audioEnabled = !muted
+                                    view.frameSpeed = 1
+                                    var diskCount = 1
+                                    var currentDisk = 0
+                                    if (consoleId == "ps1") {
+                                        applyPs1ControllerType(view, ps1PadMode)
+                                        try {
+                                            diskCount = maxOf(1, LibretroDroid.availableDisks())
+                                            currentDisk = LibretroDroid.currentDisk().coerceIn(0, diskCount - 1)
+                                        } catch (_: Throwable) {
+                                        }
+                                    }
+                                    call.resolve(
+                                        JSObject()
+                                            .put("started", true)
+                                            .put("core", coreLib)
+                                            .put("diskCount", diskCount)
+                                            .put("currentDisk", currentDisk)
+                                            .put("missingLibCryptSbi", missingLibCryptSbi)
+                                    )
+                                } else {
+                                    destroyInternalOnUiThread()
+                                    call.reject("Délai dépassé au démarrage du moteur natif.")
+                                }
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Échec launch LibretroDroid", t)
+                        closeOpenedPfdsSafely()
+                        destroyInternalOnUiThread()
+                        call.reject("Échec du démarrage natif : ${t.message}")
                     }
                 }
             } catch (t: Throwable) {
-                Log.e(TAG, "Échec launch LibretroDroid", t)
-                destroyInternalOnUiThread()
-                call.reject("Échec du démarrage natif : ${t.message}")
+                Log.e(TAG, "Échec préparation launch SAF", t)
+                closeOpenedPfdsSafely()
+                call.reject(t.message ?: "Impossible d'ouvrir cette cartouche.")
             }
         }
     }
@@ -656,12 +1110,35 @@ class SeromEmulatorPlugin : Plugin() {
 
         activity?.runOnUiThread {
             try {
-                applyViewportLayoutParams(view, leftPx, topPx, widthPx, heightPx)
-                view.requestLayout()
+                // Ne jamais redimensionner GLSurfaceView pendant la pause (RENDERMODE_WHEN_DIRTY)
+                // pour éviter tout blocage synchrone de GLSurfaceView.onWindowResize() sur le thread UI.
+                if (isPausedState || isHostPaused || isGlSurfacePaused) {
+                    pendingViewportRect = intArrayOf(leftPx, topPx, widthPx, heightPx)
+                } else {
+                    pendingViewportRect = null
+                    applyViewportLayoutParams(view, leftPx, topPx, widthPx, heightPx)
+                    view.requestLayout()
+                }
             } catch (_: Throwable) {
             }
             call.resolve()
         } ?: call.resolve()
+    }
+
+    @PluginMethod
+    fun setSubScreenRects(call: PluginCall) {
+        val rawArr = call.getArray("rects")
+        val floatArr = if (rawArr != null && rawArr.length() >= 8 && rawArr.length() % 8 == 0) {
+            FloatArray(rawArr.length()) { i -> rawArr.optDouble(i, 0.0).toFloat() }
+        } else {
+            FloatArray(0)
+        }
+        try {
+            LibretroDroid.setSubScreenRects(floatArr)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Erreur setSubScreenRects", t)
+        }
+        call.resolve()
     }
 
     @PluginMethod
@@ -676,6 +1153,8 @@ class SeromEmulatorPlugin : Plugin() {
             try {
                 view.updateVariables(
                     Variable("melonds_screen_layout1", computeMelonDsLayoutValue(mode, orientation)),
+                    Variable("melonds_hybrid_ratio", computeMelonDsHybridRatio(mode)),
+                    Variable("melonds_hybrid_small_screen", "one"),
                     Variable("melonds_screen_gap", if (mode == "both") "6" else "0")
                 )
             } catch (t: Throwable) {
@@ -686,12 +1165,82 @@ class SeromEmulatorPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setPs1PadMode(call: PluginCall) {
+        val mode = call.getString("mode") ?: "standard"
+        activePs1PadMode = mode
+        val view = retroView
+        if (view != null && activeConsoleId == "ps1") {
+            ioExecutor.execute {
+                try {
+                    runOnRetroThread(view, timeoutMs = 1500L, allowDirectWhenHostPaused = true) {
+                        applyPs1ControllerType(view, mode)
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Erreur bascule mode manette PS1", t)
+                }
+                call.resolve(JSObject().put("mode", mode))
+            }
+        } else {
+            call.resolve(JSObject().put("mode", mode))
+        }
+    }
+
+    @PluginMethod
+    fun getDiskInfo(call: PluginCall) {
+        val view = retroView ?: return call.resolve(
+            JSObject().put("total", 1).put("current", 0)
+        )
+        ioExecutor.execute {
+            try {
+                val (total, current) = runOnRetroThread(
+                    view,
+                    timeoutMs = 1500L,
+                    allowDirectWhenHostPaused = true
+                ) {
+                    val t = maxOf(1, LibretroDroid.availableDisks())
+                    val c = LibretroDroid.currentDisk().coerceIn(0, t - 1)
+                    t to c
+                }
+                call.resolve(JSObject().put("total", total).put("current", current))
+            } catch (_: Throwable) {
+                call.resolve(JSObject().put("total", 1).put("current", 0))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun changeDisk(call: PluginCall) {
+        val index = call.getInt("index") ?: return call.reject("index requis.")
+        val view = retroView ?: return call.reject("Aucune partie active.")
+        ioExecutor.execute {
+            try {
+                val (total, nextCurrent) = runOnRetroThread(
+                    view,
+                    timeoutMs = 2500L,
+                    allowDirectWhenHostPaused = false
+                ) {
+                    val t = maxOf(1, LibretroDroid.availableDisks())
+                    val clamped = index.coerceIn(0, t - 1)
+                    LibretroDroid.changeDisk(clamped)
+                    val cur = LibretroDroid.currentDisk().coerceIn(0, t - 1)
+                    t to cur
+                }
+                call.resolve(JSObject().put("total", total).put("current", nextCurrent))
+            } catch (t: Throwable) {
+                call.reject("Impossible de changer de disque : ${t.message}")
+            }
+        }
+    }
+
+    @PluginMethod
     fun setScreenFilter(call: PluginCall) {
         val filter = call.getString("filter") ?: "sharp"
         val view = retroView
         if (view != null) {
             activity?.runOnUiThread {
                 try {
+                    // Ne pas appeler requestRender() en pause : cela exécuterait retro_run() en pause
+                    // et figerait la 1re frame intermédiaire sans FBO des shaders multi-passes (CUT2).
                     view.shader = resolveShader(filter)
                 } catch (_: Throwable) {
                 }
@@ -706,12 +1255,13 @@ class SeromEmulatorPlugin : Plugin() {
     fun sendButton(call: PluginCall) {
         val button = call.getString("button") ?: return call.resolve()
         val pressed = call.getBoolean("pressed") ?: false
+        val port = (call.getInt("port") ?: 0).coerceIn(0, 3)
         val keyCode = BUTTON_TO_KEYCODE[button] ?: return call.resolve()
         val view = retroView ?: return call.resolve()
 
         val action = if (pressed) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
         try {
-            view.sendKeyEvent(action, keyCode, 0)
+            view.sendKeyEvent(action, keyCode, port)
         } catch (_: Throwable) {
         }
         call.resolve()
@@ -720,16 +1270,18 @@ class SeromEmulatorPlugin : Plugin() {
     @PluginMethod
     fun releaseAllButtons(call: PluginCall) {
         val view = retroView ?: return call.resolve()
-        for (keyCode in BUTTON_TO_KEYCODE.values) {
+        for (port in 0..1) {
+            for (keyCode in BUTTON_TO_KEYCODE.values) {
+                try {
+                    view.sendKeyEvent(KeyEvent.ACTION_UP, keyCode, port)
+                } catch (_: Throwable) {
+                }
+            }
             try {
-                view.sendKeyEvent(KeyEvent.ACTION_UP, keyCode, 0)
+                view.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, 0f, 0f, port)
+                view.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, 0f, 0f, port)
             } catch (_: Throwable) {
             }
-        }
-        try {
-            view.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, 0f, 0f, 0)
-            view.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, 0f, 0f, 0)
-        } catch (_: Throwable) {
         }
         call.resolve()
     }
@@ -738,6 +1290,7 @@ class SeromEmulatorPlugin : Plugin() {
     fun sendAnalog(call: PluginCall) {
         val view = retroView ?: return call.resolve()
         val stick = call.getString("stick") ?: "left"
+        val port = (call.getInt("port") ?: 0).coerceIn(0, 3)
         val x = (call.getDouble("x") ?: 0.0).toFloat().coerceIn(-1f, 1f)
         val y = (call.getDouble("y") ?: 0.0).toFloat().coerceIn(-1f, 1f)
         val source = if (stick == "right") {
@@ -746,7 +1299,7 @@ class SeromEmulatorPlugin : Plugin() {
             GLRetroView.MOTION_SOURCE_ANALOG_LEFT
         }
         try {
-            view.sendMotionEvent(source, x, y, 0)
+            view.sendMotionEvent(source, x, y, port)
         } catch (_: Throwable) {
         }
         call.resolve()
@@ -758,7 +1311,11 @@ class SeromEmulatorPlugin : Plugin() {
         val pressed = call.getBoolean("pressed") ?: false
         if (!pressed) {
             try {
-                LibretroDroid.onTouchEvent(-10f, 10f)
+                if (dsScreenMode == "custom-split") {
+                    LibretroDroid.onMotionEvent(0, LibretroDroid.MOTION_SOURCE_POINTER, -10f, -10f)
+                } else {
+                    LibretroDroid.onTouchEvent(-10f, 10f)
+                }
             } catch (_: Throwable) {
             }
             return call.resolve()
@@ -767,6 +1324,22 @@ class SeromEmulatorPlugin : Plugin() {
         val u = (call.getDouble("u") ?: 0.5).toFloat().coerceIn(0f, 1f)
         val v = (call.getDouble("v") ?: 0.5).toFloat().coerceIn(0f, 1f)
 
+        // En mode 2 écrans indépendants (skins DS), court-circuite VideoLayout.getRelativePosition()
+        // dont le ratio ne correspond pas à la boîte multi-écrans : envoie directement [0, 1] dans le framebuffer top-bottom (gap=0).
+        if (dsScreenMode == "custom-split") {
+            try {
+                LibretroDroid.onMotionEvent(
+                    0,
+                    LibretroDroid.MOTION_SOURCE_POINTER,
+                    u,
+                    0.5f + v * 0.5f
+                )
+            } catch (_: Throwable) {
+            }
+            call.resolve()
+            return
+        }
+
         // Conversion exacte vers l'espace normalisé [-1, +1] de GLRetroView selon la disposition DS active
         val normX: Float
         val normY: Float
@@ -774,6 +1347,11 @@ class SeromEmulatorPlugin : Plugin() {
             dsScreenMode == "bottom" -> {
                 normX = u * 2f - 1f
                 normY = v * 2f - 1f
+            }
+            dsScreenMode == "hybrid-top-2" || dsScreenMode == "hybrid-top-3" -> {
+                val ratio = if (dsScreenMode == "hybrid-top-3") 3f else 2f
+                normX = ((ratio + u) / (ratio + 1f)) * 2f - 1f
+                normY = (v / ratio) * 2f - 1f
             }
             orientationMode == "landscape" -> {
                 // Mode left-right : l'écran tactile inférieur DS occupe la moitié droite [0, +1]
@@ -854,15 +1432,45 @@ class SeromEmulatorPlugin : Plugin() {
 
         activity?.runOnUiThread {
             try {
+                if (retroView !== view || isDestroying) {
+                    call.resolve()
+                    return@runOnUiThread
+                }
                 isPausedState = paused
                 if (paused) {
-                    // Coupe immédiatement la boucle 60 ips sans lancer de frame supplémentaire ;
-                    // GLThread reste prêt à traiter queueEvent() pour les sauvegardes et codes de triche.
+                    // Coupe la boucle 60 ips et exécute LibretroDroid.pause() sur GLThread
+                    // (sérialisé avec retro_run, zéro race sur input/AAudio et zéro blocage UI).
                     view.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
-                    LibretroDroid.pause()
+                    view.queueEvent {
+                        try {
+                            if (retroView === view && !isDestroying) {
+                                LibretroDroid.pause()
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
                 } else {
-                    LibretroDroid.resume()
+                    view.queueEvent {
+                        try {
+                            if (retroView === view && !isDestroying) {
+                                LibretroDroid.resume()
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
                     view.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                    val deferred = pendingViewportRect
+                    if (deferred != null && !isHostPaused && !isGlSurfacePaused) {
+                        pendingViewportRect = null
+                        applyViewportLayoutParams(
+                            view,
+                            deferred[0],
+                            deferred[1],
+                            deferred[2],
+                            deferred[3]
+                        )
+                        view.requestLayout()
+                    }
                     view.requestRender()
                 }
             } catch (_: Throwable) {
@@ -998,8 +1606,8 @@ class SeromEmulatorPlugin : Plugin() {
                 // Sérialisation directe sur GLThread (zéro course avec retro_run, contexte EGL intact)
                 val stateBytes = runOnRetroThread(
                     view = view,
-                    timeoutMs = 3500L,
-                    allowDirectWhenHostPaused = activeConsoleId != "n64"
+                    timeoutMs = if (activeConsoleId == "psp") 9000L else 3500L,
+                    allowDirectWhenHostPaused = activeConsoleId != "n64" && activeConsoleId != "psp"
                 ) {
                     LibretroDroid.serializeState() ?: ByteArray(0)
                 }
@@ -1040,10 +1648,10 @@ class SeromEmulatorPlugin : Plugin() {
                     return@execute call.reject("Fichier instantané introuvable.")
                 }
                 val stateBytes = target.readBytes()
-                // Toujours désérialiser sur GLThread (indispensable pour melonDS DS JIT et Mupen64Plus GLES3)
+                // Toujours désérialiser sur GLThread (indispensable pour melonDS DS JIT, Mupen64Plus et PPSSPP GLES3)
                 val ok = runOnRetroThread(
                     view = view,
-                    timeoutMs = 4000L,
+                    timeoutMs = if (activeConsoleId == "psp") 9000L else 4000L,
                     allowDirectWhenHostPaused = false
                 ) {
                     LibretroDroid.unserializeState(stateBytes)
@@ -1070,6 +1678,19 @@ class SeromEmulatorPlugin : Plugin() {
                 return@execute call.resolve(JSObject().put("saved", false))
             }
             try {
+                if (activeConsoleId == "psp") {
+                    val pspBytes = computePspSaveDataBytes(romId)
+                    if (pspBytes > 0L) {
+                        val saveDataDir = File(savesDir, "psp/${sanitizeId(romId)}/PSP/SAVEDATA")
+                        return@execute call.resolve(
+                            JSObject()
+                                .put("saved", true)
+                                .put("sizeBytes", pspBytes)
+                                .put("nativePath", saveDataDir.absolutePath)
+                        )
+                    }
+                    return@execute call.resolve(JSObject().put("saved", false).put("sizeBytes", 0))
+                }
                 val sram = runOnRetroThread(
                     view = view,
                     timeoutMs = 2500L,

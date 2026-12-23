@@ -4,12 +4,14 @@
  * @license GPL-3.0-or-later
  */
 
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import type {
   BiosFileName,
   ColorSchemePreference,
   ConsoleId,
+  InstalledCommunitySkin,
+  RomCompanionFile,
 } from '../types/serom';
 
 export interface NativeImportedRom {
@@ -19,8 +21,32 @@ export interface NativeImportedRom {
   consoleId: ConsoleId;
   sizeBytes: number;
   nativePath: string;
+  storageSource?: 'internal' | 'saf';
+  savedToLinkedFolder?: boolean;
+  companionFiles?: RomCompanionFile[];
   hasExistingSram?: boolean;
   existingSramUpdatedAt?: number | null;
+}
+
+export interface LinkedRomFolderInfo {
+  linked: boolean;
+  folderLabel: string | null;
+  folderUri: string | null;
+  writable: boolean;
+}
+
+export interface LinkedRomFolderScanResult extends LinkedRomFolderInfo {
+  cancelled?: boolean;
+  imported: NativeImportedRom[];
+  errors: string[];
+  skippedArchivesCount?: number;
+}
+
+export interface NativeImportProgressEvent {
+  fileName: string;
+  percent: number;
+  copiedMb: number;
+  totalMb: number;
 }
 
 export interface NativeImportResult {
@@ -30,8 +56,21 @@ export interface NativeImportResult {
 }
 
 export interface SeromStoragePlugin {
-  /** Ouvre le sélecteur Android SAF et extrait ROM/.zip/.7z en streaming vers filesDir/serom/roms */
+  /** Suivi temps réel de la décompression / copie d'une grosse archive (.zip / .7z / .chd) */
+  addListener(
+    eventName: 'importProgress',
+    listenerFunc: (event: NativeImportProgressEvent) => void
+  ): Promise<PluginListenerHandle>;
+  /** Ouvre le sélecteur Android SAF et extrait ROM/.zip/.7z en streaming (vers le dossier lié si actif, sinon filesDir/serom/roms) */
   pickAndImportRoms(): Promise<NativeImportResult>;
+  /** Retourne le statut du dossier ROM lié via Android SAF (lecture directe sans copie) */
+  getLinkedRomFolder(): Promise<LinkedRomFolderInfo>;
+  /** Ouvre ACTION_OPEN_DOCUMENT_TREE pour lier un dossier ROM sans duplication et le scanner */
+  pickLinkedRomFolder(): Promise<LinkedRomFolderScanResult>;
+  /** Réanalyse le dossier ROM lié sans copie (détecte les ajouts et suppressions) */
+  scanLinkedRomFolder(): Promise<LinkedRomFolderScanResult>;
+  /** Délie le dossier ROM SAF (conserve toutes les sauvegardes .sav et instantanés) */
+  unlinkRomFolder(): Promise<{ unlinked: boolean }>;
   /** Écrit un fichier ROM binaire (base64) si importé hors SAF (repli) */
   writeRomBase64(options: {
     romId: string;
@@ -185,6 +224,17 @@ export interface SeromStoragePlugin {
     }>;
     displayName?: string;
   }>;
+
+  /** Skins communautaires (.deltaskin, .manicskin, .gammaskin, .seromskin) isolés dans filesDir/serom/skins/ */
+  getInstalledSkin(): Promise<{
+    installed: boolean;
+    skin: InstalledCommunitySkin | null;
+  }>;
+  pickAndImportSkin(): Promise<{
+    cancelled?: boolean;
+    skin?: InstalledCommunitySkin;
+  }>;
+  deleteInstalledSkin(): Promise<{ deleted: boolean }>;
 }
 
 export interface SeromSystemPlugin {
@@ -194,6 +244,12 @@ export interface SeromSystemPlugin {
   setSystemBarsStyle(options: { light: boolean }): Promise<void>;
   /** Empêche la mise en veille de l'écran pendant une partie (manettes Bluetooth) */
   setKeepScreenOn(options: { enabled: boolean }): Promise<void>;
+  /** Pivote nativement l'écran Android ('landscape' | 'portrait' | 'auto') même si la rotation auto est coupée */
+  setScreenOrientation(options: {
+    mode: 'auto' | 'portrait' | 'landscape';
+  }): Promise<{ mode: string }>;
+  /** Ouvre directement les réglages Bluetooth Android pour jumeler une manette */
+  openBluetoothSettings(): Promise<{ opened: boolean }>;
   /** Demande discrètement le flux natif Google Play In-App Review (sans jamais bloquer ni lever d'erreur) */
   requestInAppReview(): Promise<{ requested: boolean }>;
   /** Récupère le statut actuel du mode immersif */
@@ -209,33 +265,51 @@ export interface SeromEmulatorPlugin {
     consoleId: ConsoleId;
     romId: string;
     romPath: string;
+    fileName?: string;
+    companionFiles?: RomCompanionFile[];
     screenFilter: string;
     dsScreenMode: string;
     orientation: string;
     n64RenderMode?: string;
+    ps1PadMode?: string;
     muted: boolean;
     leftPx: number;
     topPx: number;
     widthPx: number;
     heightPx: number;
-  }): Promise<{ started: boolean; core: string }>;
+  }): Promise<{
+    started: boolean;
+    core: string;
+    diskCount?: number;
+    currentDisk?: number;
+    missingLibCryptSbi?: boolean;
+  }>;
   setViewportRect(options: {
     leftPx: number;
     topPx: number;
     widthPx: number;
     heightPx: number;
   }): Promise<void>;
+  setSubScreenRects(options: { rects: number[] }): Promise<void>;
   setDsScreenLayout(options: {
     mode: string;
     orientation: string;
   }): Promise<void>;
+  setPs1PadMode(options: { mode: string }): Promise<{ mode: string }>;
+  getDiskInfo(): Promise<{ total: number; current: number }>;
+  changeDisk(options: { index: number }): Promise<{ total: number; current: number }>;
   setScreenFilter(options: { filter: string }): Promise<void>;
-  sendButton(options: { button: string; pressed: boolean }): Promise<void>;
+  sendButton(options: {
+    button: string;
+    pressed: boolean;
+    port?: number;
+  }): Promise<void>;
   releaseAllButtons(): Promise<void>;
   sendAnalog(options: {
     stick: 'left' | 'right';
     x: number;
     y: number;
+    port?: number;
   }): Promise<void>;
   sendTouchPointer(options: {
     u: number;
@@ -310,6 +384,27 @@ export async function setNativeKeepScreenOn(enabled: boolean): Promise<void> {
     await SeromSystem.setKeepScreenOn({ enabled });
   } catch {
     // Ignorer si indisponible
+  }
+}
+
+export async function setNativeScreenOrientation(
+  mode: 'auto' | 'portrait' | 'landscape'
+): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await SeromSystem.setScreenOrientation({ mode });
+  } catch {
+    // Ignorer si indisponible
+  }
+}
+
+export async function openNativeBluetoothSettings(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await SeromSystem.openBluetoothSettings();
+    return Boolean(res.opened);
+  } catch {
+    return false;
   }
 }
 
@@ -546,4 +641,21 @@ export async function requestNativeInAppReview(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Convertit un chemin fichier natif Android en URL lisible par la WebView
+ * en streaming (sans encodage base64 en mémoire JS).
+ */
+export function resolveNativeFileUrl(absPath: string): string {
+  if (!absPath) return '';
+  if (
+    absPath.startsWith('http://') ||
+    absPath.startsWith('https://') ||
+    absPath.startsWith('data:') ||
+    absPath.startsWith('blob:')
+  ) {
+    return absPath;
+  }
+  return Capacitor.convertFileSrc(absPath);
 }
